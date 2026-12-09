@@ -585,7 +585,10 @@ function seletorBairros({ segmento, cidade, uf }) {
 let formBuscaCache = null;
 
 function formNovaBusca() {
-  const segmento = h('select', {}, SEGMENTOS.map((s) => h('option', { value: s.id }, s.nome)));
+  // Segmentos agrupados (Empresas, Lojistas, Autônomos) na ordem em que a Central os devolve
+  const grupos = [...new Set(SEGMENTOS.map((s) => s.grupo || 'Empresas'))];
+  const segmento = h('select', {}, grupos.map((g) => h('optgroup', { label: g },
+    SEGMENTOS.filter((s) => (s.grupo || 'Empresas') === g).map((s) => h('option', { value: s.id }, s.nome)))));
   segmento.value = 'clinica_odontologica';
   const quantidade = h('input', { type: 'number', min: 1, max: 5000, value: 100 });
   const cidade = h('input', { value: 'Brasília' });

@@ -104,6 +104,12 @@ pnpm --filter @ionext/motor-prospecting cli carregar-receita --dir ./dados-recei
   --segmentos loja_celular,loja_roupas,otica,pet_shop,loja_informatica,loja_moveis,loja_cosmeticos
 ```
 
+Autônomos (ar-condicionado, pintor, eletricista, encanador, diarista etc., grupo "Autônomos" na nova busca):
+```bash
+pnpm --filter @ionext/motor-prospecting cli carregar-receita --dir ./dados-receita --referencia 2026-10 --uf DF --municipio BRASILIA \
+  --segmentos aut_ar_condicionado,aut_eletricista,aut_encanador,aut_pintor,aut_pedreiro,aut_gesseiro,aut_marceneiro,aut_serralheiro,aut_diarista,aut_jardineiro,aut_dedetizacao,aut_chaveiro,aut_eletrodomesticos,aut_informatica,aut_fotografo,aut_personal,aut_costureira,aut_marmitas,aut_frete,aut_mecanico_moto,aut_lava_jato,aut_cuidador
+```
+
 ### Verificações (sem nenhuma API paga)
 
 | | Fonte | O que faz |

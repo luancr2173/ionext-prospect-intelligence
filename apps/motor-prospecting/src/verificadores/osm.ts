@@ -21,6 +21,8 @@ export async function atualizarCatalogoOsm(sql: Sql, rede: Rede, uf: string, seg
     select coalesce(max(atualizado_em) > now() - interval '7 days', false) as recente
       from motor.catalogo_osm_atualizacao where uf = ${uf} and segmento = ${seg.id}`;
   if (r?.recente && !forcar) return -1;
+  // Segmento sem tag no OSM (ex.: diaristas): não há catálogo para montar
+  if (!seg.osm.length) return 0;
 
   const filtros = seg.osm.map((f) => {
     const [k, v] = f.split('=');

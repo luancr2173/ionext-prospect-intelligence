@@ -55,6 +55,16 @@ describe('similaridade e segmentos', () => {
     }
     expect(SEGMENTOS.map((s) => s.id)).toContain('clinica_odontologica');
   });
+  it('cada CNAE pertence a um único segmento e os ids não se repetem', () => {
+    const todos = SEGMENTOS.flatMap((s) => s.cnaes);
+    expect(new Set(todos).size).toBe(todos.length);
+    expect(new Set(SEGMENTOS.map((s) => s.id)).size).toBe(SEGMENTOS.length);
+  });
+  it('tem o grupo Autônomos com várias áreas', () => {
+    const aut = SEGMENTOS.filter((s) => s.grupo === 'Autônomos');
+    expect(aut.length).toBeGreaterThan(10);
+    expect(aut.map((s) => s.id)).toEqual(expect.arrayContaining(['aut_ar_condicionado', 'aut_pintor', 'aut_eletricista']));
+  });
 });
 
 describe('inconclusivo', () => {

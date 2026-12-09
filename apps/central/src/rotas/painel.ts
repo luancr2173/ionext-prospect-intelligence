@@ -23,7 +23,7 @@ export function nomeBairro(nome: string): string {
 
 /** Rotas usadas pelo painel (e úteis para integrações): resumo, segmentos, buscas, status das oportunidades e dos motores. */
 export function rotasPainel(app: FastifyInstance, sql: Sql) {
-  app.get('/segmentos', async () => SEGMENTOS.map((s) => ({ id: s.id, nome: s.nome, cnaes: s.cnaes })));
+  app.get('/segmentos', async () => SEGMENTOS.map((s) => ({ id: s.id, nome: s.nome, grupo: s.grupo, cnaes: s.cnaes })));
 
   /**
    * Bairros de uma cidade com empresas ativas do segmento na base da Receita (para o seletor da nova busca).
