@@ -268,6 +268,7 @@ function telaLogin() {
 }
 
 async function telaInicio() {
+  const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
   const [resumo, buscas, hoje, respostas, optouts] = await Promise.all([atualizarMotor(), api('GET', '/v1/buscas?limite=15'),
     api('GET', '/v1/painel/hoje'), api('GET', '/v1/painel/respostas'), api('GET', '/v1/painel/opt-out-revisar')]);
   if (!resumo) return;
@@ -282,6 +283,7 @@ async function telaInicio() {
   const ordem = ['SEM_SITE', 'SOMENTE_REDES', 'PRESENCA_FRACA', 'PENDENTE', 'SITE_EXISTENTE'];
   const porClasse = Object.fromEntries(resumo.classificacoes.map((c) => [c.classificacao, c.total]));
 
+  if (geracao !== geracaoTela) return;
   $app.replaceChildren(
     h('div', { class: 'cabecalho' }, h('div', {},
       h('span', { class: 'indice mono' }, '(01) — Painel'),
@@ -625,6 +627,7 @@ function formNovaBusca() {
 }
 
 async function telaEmpresas(params) {
+  const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
   const filtros = {
     q: params.get('q') || '', classificacao: params.get('classificacao') || '', prioridade: params.get('prioridade') || '',
     status: params.get('status') || '', busca: params.get('busca') || '', canal: params.get('canal') || '',
@@ -686,6 +689,7 @@ async function telaEmpresas(params) {
   } });
 
   const paginas = Math.max(1, Math.ceil(r.total / 50));
+  if (geracao !== geracaoTela) return;
   $app.replaceChildren(
     h('div', { class: 'cabecalho' }, h('div', {},
       h('span', { class: 'indice mono' }, '(03) — Base'),
@@ -753,6 +757,7 @@ const relativo = (iso) => {
 };
 
 async function telaFunil(params) {
+  const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
   const canal = params.get('canal') || '';
   const r = await api('GET', `/v1/pipeline${canal ? `?canal=${canal}` : ''}`);
   atualizarMotor();
@@ -873,6 +878,7 @@ async function telaFunil(params) {
     } });
 
   const filtro = (valor, rotulo) => h('a', { class: `aba-canal${canal === valor ? ' ativa' : ''}`, 'data-canal': valor, href: `#/funil${valor ? `?canal=${valor}` : ''}` }, rotulo);
+  if (geracao !== geracaoTela) return;
   $app.replaceChildren(
     h('div', { class: 'cabecalho' }, h('div', {},
       h('span', { class: 'indice mono' }, '(02) — CRM'),
@@ -1043,6 +1049,7 @@ function editarDemanda(base = {}) {
 }
 
 async function telaDemandas(params) {
+  const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
   const lista = await api('GET', '/v1/demandas');
   atualizarMotor();
   const filtroTipo = params.get('tipo') || '';
@@ -1123,6 +1130,7 @@ async function telaDemandas(params) {
     oninput: () => { const t = busca.value.trim().toLowerCase(); kanban.querySelectorAll('.card-demanda').forEach((c) => { c.hidden = !!t && !c.dataset.texto.includes(t); }); } });
   const filtro = (valor, rotulo) => h('a', { class: `aba-canal${filtroTipo === valor ? ' ativa' : ''}`, 'data-canal': valor, href: `#/demandas${valor ? `?tipo=${valor}` : ''}` }, rotulo);
 
+  if (geracao !== geracaoTela) return;
   $app.replaceChildren(
     h('div', { class: 'cabecalho' },
       h('div', {},
@@ -1236,6 +1244,7 @@ function editarCompromisso(base = {}) {
 }
 
 async function telaCalendario(params) {
+  const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
   const hoje = hojeISO();
   const mesParam = /^\d{4}-\d{2}$/.test(params.get('mes') || '') ? params.get('mes') : hoje.slice(0, 7);
   const [ano, mes] = mesParam.split('-').map(Number);
@@ -1325,6 +1334,7 @@ async function telaCalendario(params) {
   const vencendo = r.demandas.filter((d) => d.prazo.startsWith(mesParam) && d.status !== 'concluida').length;
   const atrasadas = r.demandas.filter((d) => d.prazo.startsWith(mesParam) && d.status !== 'concluida' && d.prazo < hoje).length;
 
+  if (geracao !== geracaoTela) return;
   $app.replaceChildren(
     h('div', { class: 'cabecalho' },
       h('div', {},
@@ -1354,6 +1364,7 @@ async function telaCalendario(params) {
 // ------------------------------------------------------------------ resultados
 /** Do que o Neo abordou: onde respondem, marcam reunião e fecham. Grupos com menos de 10 abordagens aparecem como amostra pequena. */
 async function telaResultados(params) {
+  const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
   const periodo = params.get('periodo') || '';
   const r = await api('GET', `/v1/painel/resultados${periodo ? `?periodo=${periodo}` : ''}`);
   atualizarMotor();
@@ -1387,6 +1398,7 @@ async function telaResultados(params) {
           comValor && h('td', { class: 'num' }, x.valor_ganho ? moeda(x.valor_ganho) : '—')))))),
     lista.length > limite && h('p', { class: 'ajuda', style: { marginTop: '10px' } }, `+ ${lista.length - limite} com menos abordagens`));
 
+  if (geracao !== geracaoTela) return;
   $app.replaceChildren(
     h('div', { class: 'cabecalho' }, h('div', {},
       h('span', { class: 'indice mono' }, '(04) — Resultado'),
@@ -1820,6 +1832,7 @@ function cartaoOrcamentosSalvos() {
 }
 
 async function telaPrecificacao() {
+  const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
   const servicos = await api('GET', '/v1/servicos');
   atualizarMotor();
   const o = lerOrcamento();
@@ -1996,6 +2009,7 @@ async function telaPrecificacao() {
   const salvos = cartaoOrcamentosSalvos();
   desenharOrcamento();
 
+  if (geracao !== geracaoTela) return;
   $app.replaceChildren(
     h('div', { class: 'cabecalho' }, h('div', {},
       h('span', { class: 'indice mono' }, '(05) — Proposta'),
@@ -2005,6 +2019,7 @@ async function telaPrecificacao() {
 }
 
 async function telaEmpresa(id) {
+  const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
   const [f, demandasEmpresa] = await Promise.all([api('GET', `/v1/empresas/${id}`), api('GET', `/v1/demandas?empresa_id=${id}`).catch(() => [])]);
   const e = f.empresa;
   const p = f.presenca_digital;
@@ -2024,6 +2039,7 @@ async function telaEmpresa(id) {
       ? 'A verificação está pendente: registre o que você encontrou em “Verificação manual” para concluir.'
       : 'Esta empresa ainda não tem uma oportunidade (por exemplo: tem site e ainda não passou pela auditoria).'));
 
+  if (geracao !== geracaoTela) return;
   $app.replaceChildren(
     h('button', { class: 'voltar botao-texto', type: 'button', onclick: () => history.back() }, '← Voltar'),
     (f.nao_contatar || []).length > 0 && h('div', { class: 'faixa-nc', role: 'note' },
@@ -2660,8 +2676,13 @@ function formVerificacaoManual(empresaId) {
 let timerAtualizacao = null;
 
 let ultimaTela = null;
+/** Sobe a cada render(): tela que terminou de carregar depois de outra navegação não pinta por cima da atual. */
+let geracaoTela = 0;
+let timerCarregando = null;
 async function render() {
   clearInterval(timerAtualizacao);
+  clearTimeout(timerCarregando);
+  const minha = ++geracaoTela;
   const [caminho, qs] = (location.hash.slice(1) || '/').split('?');
   const novoEndereco = location.hash !== render.hash;
   render.hash = location.hash;
@@ -2673,6 +2694,14 @@ async function render() {
     if (entrando) $app.classList.add('saindo');
     else if (filtrando) $app.classList.add('trocando');
     lembrarAbaCanal();
+  }
+  // tela nova demorando: em vez de deixar a anterior parada na frente, mostra que está carregando
+  if (entrando && !primeira) {
+    timerCarregando = setTimeout(() => {
+      if (minha !== geracaoTela) return;
+      $app.classList.remove('saindo');
+      $app.replaceChildren(h('div', { class: 'vazio carregando' }, 'Carregando…'));
+    }, 250);
   }
   const params = new URLSearchParams(qs || '');
   document.querySelectorAll('.abas a').forEach((a) => a.classList.toggle('ativa',
@@ -2692,7 +2721,7 @@ async function render() {
   try {
     if (caminho === '/') {
       await telaInicio();
-      timerAtualizacao = setInterval(() => {
+      if (minha === geracaoTela) timerAtualizacao = setInterval(() => {
         const editando = formBuscaCache && (formBuscaCache.contains(document.activeElement) || formBuscaCache.querySelector('.seletor.aberto'));
         if (!document.hidden && !editando) telaInicio().catch(() => {});
       }, 10_000);
@@ -2704,6 +2733,8 @@ async function render() {
     else if (caminho === '/precificacao') await telaPrecificacao();
     else if (caminho.startsWith('/empresa/')) await telaEmpresa(caminho.split('/')[2]);
     else location.hash = '#/';
+    clearTimeout(timerCarregando);
+    if (minha !== geracaoTela) return; // outra aba foi aberta enquanto esta carregava
     if (caminho !== '/funil' && caminho !== '/demandas' && caminho !== '/calendario') $app.classList.remove('largo'); // só depois de a tela nova estar pronta (evita o pulo lateral)
     if (novoEndereco) window.scrollTo({ top: 0 });
     if (entrando) {
@@ -2724,9 +2755,11 @@ async function render() {
     }
     deslizarAbaCanal(false);
   } catch (e) {
+    if (minha !== geracaoTela) return;
+    clearTimeout(timerCarregando);
     if (e.message !== 'sessão expirada') $app.replaceChildren(h('div', { class: 'vazio' }, `Erro: ${e.message}`));
   } finally {
-    $app.classList.remove('saindo', 'trocando');
+    if (minha === geracaoTela) $app.classList.remove('saindo', 'trocando');
   }
 }
 
