@@ -314,7 +314,7 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
     if (!o) return reply.code(404).send({ erro: 'oportunidade não encontrada' });
     // resultado 'controle_neo': registro de quem conduz, não conta como "já respondi" na caixa de respostas
     await sql`insert into interacao (oportunidade_id, canal, direcao, resumo, resultado, registrado_por)
-              values (${id}, 'outro', 'saida', ${pausado ? 'Assumiu a conversa: o Neo parou de responder esta empresa.' : 'Devolveu a conversa ao Neo.'}, 'controle_neo', ${req.cliente})`;
+              values (${id}, 'outro', 'saida', ${pausado ? 'Assumiu a conversa: a Julia parou de responder esta empresa.' : 'Devolveu a conversa à Julia.'}, 'controle_neo', ${req.cliente})`;
     return o;
   });
 
@@ -353,7 +353,7 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
                                          neo_pausado_em = now(), neo_pausado_por = ${req.cliente}
                   where id = ${x.oportunidade_id} and status = 'descartada'`;
         await tx`insert into interacao (oportunidade_id, canal, direcao, resumo, registrado_por)
-                 values (${x.oportunidade_id}, 'outro', 'saida', 'Opt-out desfeito na revisão: era só um "agora não". Conversa assumida; o Neo não retoma sozinho.', ${req.cliente})`;
+                 values (${x.oportunidade_id}, 'outro', 'saida', 'Opt-out desfeito na revisão: era só um "agora não". Conversa assumida; a Julia não retoma sozinha.', ${req.cliente})`;
       }
     });
     return { ok: true, decisao: p.decisao };

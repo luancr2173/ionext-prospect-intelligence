@@ -163,6 +163,26 @@ async function main() {
         log(`aguardando a Central (${(e as Error).message})`);
       } finally { ocupado = false; }
     };
+    // Funil nunca para: "A revisar" sem empresas com WhatsApp → a Central cria uma busca com nicho e bairros sorteados
+    let ultimoMotivoAuto = '';
+    const buscaAuto = async () => {
+      if (process.env.BUSCA_AUTOMATICA === '0') return;
+      try {
+        const r = await ctx.central.buscaAutomatica();
+        if (r.criada) {
+          log(`busca automática ${r.criada.id}: ${r.criada.segmento} em ${r.criada.bairros.join(', ')} (${r.criada.cidade}), até ${r.criada.quantidade} empresas`);
+          await verificarPendentes();
+        } else if (r.motivo !== ultimoMotivoAuto && !r.motivo.startsWith('"A revisar" ainda tem') && !r.motivo.startsWith('já tem busca')) {
+          log(`busca automática parada: ${r.motivo}`);
+        }
+        ultimoMotivoAuto = r.motivo;
+      } catch (e) {
+        log(`busca automática: ${(e as Error).message}`);
+      }
+    };
+    setInterval(buscaAuto, 120_000);
+    setTimeout(() => { void buscaAuto(); }, 10_000);
+
     const sinalDeVida = async () => {
       try { await ctx.central.reportarStatus('motor-prospecting', await metricasMotor(ctx)); } catch { /* Central ainda subindo */ }
     };

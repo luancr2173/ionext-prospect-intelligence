@@ -622,6 +622,63 @@ describe.skipIf(!URL)('Central de Oportunidades (integração)', () => {
     await sql`delete from receita.estabelecimento where cnpj like '99000000%'`;
   });
 
+  it('busca automática: com "A revisar" sem WhatsApp, sorteia nicho e bairros ainda não pesquisados', async () => {
+    await sql`truncate receita.estabelecimento, motor.empresa_processada`;
+    await sql`delete from neo.config where chave like 'busca_auto_%'`;
+    await sql`insert into receita.estabelecimento (cnpj, cnpj_basico, matriz, situacao, cnae_principal, uf, municipio_codigo, municipio_nome, bairro, bairro_normalizado, referencia)
+      values ('98000000000101','98000000',true,'ATIVA','8630504','DF','9701','BRASILIA','GUARA II','guara ii','t'),
+             ('98000000000102','98000000',true,'ATIVA','8630504','DF','9701','BRASILIA','ASA NORTE','asa norte','t'),
+             ('98000000000103','98000000',true,'ATIVA','8630504','DF','9701','BRASILIA','TAGUATINGA','taguatinga','t'),
+             ('98000000000104','98000000',true,'ATIVA','8630504','DF','9701','BRASILIA','LAGO SUL','lago sul','t'),
+             ('98000000000105','98000000',true,'BAIXADA','8630504','DF','9701','BRASILIA','SOBRADINHO','sobradinho','t')`;
+    // Asa Norte já pesquisada para clínicas odontológicas; Lago Sul só tem empresa já verificada pelo motor
+    await sql`insert into busca (filtros, status) values (${sql.json({ uf: 'DF', cidade: 'Brasilia', segmento: 'clinica_odontologica', bairros: ['Asa Norte'] } as never)}, 'concluida')`;
+    await sql`insert into motor.empresa_processada (cnpj, processado_em, resultado) values ('98000000000104', now(), '{}')`;
+    const auto = () => app.inject({ method: 'POST', url: '/v1/buscas/automatica', headers: AUTH });
+
+    // "A revisar" com empresa com WhatsApp: não busca
+    await ingest([candidata({ contatos: [{ tipo: 'telefone', valor: '(61) 99876-5432', publico_comercial: true, evidencia_ref: 'osm1' }] })]);
+    const [op] = await sql`select o.status from oportunidade o`;
+    expect(['nova', 'revisada']).toContain(op!.status);
+    const r1 = await auto();
+    expect(r1.statusCode).toBe(200);
+    expect(r1.json().criada).toBeNull();
+    expect(r1.json().motivo).toContain('A revisar');
+
+    // Esvaziou: cria uma busca com os bairros que faltam (Guará II e Taguatinga), marcada como automática
+    await sql`update oportunidade set status = 'abordada'`;
+    const r2 = await auto();
+    expect(r2.statusCode).toBe(201);
+    const c = r2.json().criada;
+    expect(c.segmento).toBe('clinica_odontologica');
+    expect([...c.bairros].sort()).toEqual(['Guara II', 'Taguatinga']);
+    expect(c.quantidade).toBe(2);
+    const [b] = await sql`select criado_por, status, filtros from busca where id = ${c.id}`;
+    expect(b!.criado_por).toBe('auto');
+    expect(b!.status).toBe('planejada');
+    expect(b!.filtros.cidade).toBe('Brasilia');
+
+    // Com busca rodando, não cria outra; depois que termina, não há bairro novo
+    expect((await auto()).json().motivo).toContain('rodando');
+    await sql`update busca set status = 'concluida'`;
+    expect((await auto()).json().motivo).toContain('já foram pesquisados');
+
+    // Limite por dia e desligar
+    await sql`insert into receita.estabelecimento (cnpj, cnpj_basico, matriz, situacao, cnae_principal, uf, municipio_codigo, municipio_nome, bairro, bairro_normalizado, referencia)
+      values ('98000000000106','98000000',true,'ATIVA','9313100','DF','9701','BRASILIA','CRUZEIRO','cruzeiro','t')`;
+    await sql`insert into neo.config (chave, valor, descricao) values ('busca_auto_diaria', '1', 't')`;
+    expect((await auto()).json().motivo).toContain('limite');
+    await sql`update neo.config set valor = '0' where chave = 'busca_auto_diaria'`;
+    expect((await auto()).json().motivo).toContain('desligada');
+    await sql`update neo.config set valor = '6' where chave = 'busca_auto_diaria'`;
+    const r3 = (await auto()).json();
+    expect(r3.criada.segmento).toBe('academia');
+    expect(r3.criada.bairros).toEqual(['Cruzeiro']);
+
+    await sql`delete from neo.config where chave like 'busca_auto_%'`;
+    await sql`truncate receita.estabelecimento, motor.empresa_processada`;
+  });
+
   it('bloqueia o IP depois de 5 senhas erradas', async () => {
     const { criarLimitadorLogin } = await import('../src/app.ts');
     const l = criarLimitadorLogin(5, 60_000);
