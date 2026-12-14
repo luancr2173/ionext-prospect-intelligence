@@ -1,0 +1,118 @@
+import { TODOS_CNAES_ALVO, normalizarNome, segmentoPorCnae } from '@ionext/dominio';
+import type { Sql } from '../db.ts';
+import { canalLateral } from '../rotas/empresas.ts';
+import { FiltrosBusca } from '../rotas/buscas.ts';
+import { nomeBairro } from '../rotas/painel.ts';
+
+/**
+ * Busca automática: o funil nunca fica parado.
+ * Quando "A revisar" não tem nenhuma empresa com WhatsApp (as únicas que a Julia aborda) e nenhuma busca
+ * está na fila ou rodando, cria uma busca nova com um nicho sorteado e alguns bairros sorteados que ainda
+ * não foram pesquisados para esse nicho (e que ainda têm empresas que o motor nunca verificou).
+ *
+ * Ajustes em neo.config (sem a chave, vale o padrão):
+ *   busca_auto_diaria     quantas buscas automáticas por dia, no máximo (padrão 6; 0 desliga)
+ *   busca_auto_bairros    quantos bairros sorteados por busca (padrão 3)
+ *   busca_auto_quantidade quantas empresas por busca, no máximo (padrão 100)
+ */
+export const CRIADO_POR_AUTO = 'auto';
+
+export interface ResultadoBuscaAuto {
+  criada: { id: string; segmento: string; cidade: string; bairros: string[]; quantidade: number } | null;
+  motivo: string;
+}
+
+async function cfgNum(sql: Sql, chave: string, padrao: number): Promise<number> {
+  const [r] = await sql<{ valor: string | null }[]>`select valor from neo.config where chave = ${chave}`;
+  const n = Number(r?.valor);
+  return r?.valor != null && r.valor !== '' && Number.isFinite(n) ? n : padrao;
+}
+
+const normCidade = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+
+/** Sorteia `n` itens distintos. */
+function sortear<T>(lista: T[], n: number, aleatorio: () => number): T[] {
+  const copia = [...lista];
+  for (let i = copia.length - 1; i > 0; i--) {
+    const j = Math.floor(aleatorio() * (i + 1));
+    [copia[i], copia[j]] = [copia[j]!, copia[i]!];
+  }
+  return copia.slice(0, n);
+}
+
+export async function buscaAutomatica(sql: Sql, aleatorio: () => number = Math.random): Promise<ResultadoBuscaAuto> {
+  const maxDia = await cfgNum(sql, 'busca_auto_diaria', 6);
+  if (maxDia <= 0) return { criada: null, motivo: 'busca automática desligada (busca_auto_diaria = 0)' };
+  const nBairros = Math.max(1, Math.floor(await cfgNum(sql, 'busca_auto_bairros', 3)));
+  const quantidade = Math.min(5000, Math.max(1, Math.floor(await cfgNum(sql, 'busca_auto_quantidade', 100))));
+
+  return sql.begin(async (tx) => {
+    // duas chamadas ao mesmo tempo não criam duas buscas
+    await tx`select pg_advisory_xact_lock(hashtext('busca_automatica'))`;
+
+    const [ativa] = await tx`select id from busca where status in ('planejada', 'executando', 'reprocessar') limit 1`;
+    if (ativa) return { criada: null, motivo: 'já tem busca na fila ou rodando' };
+
+    const [rev] = await tx<{ n: number }[]>`
+      select count(*)::int as n from oportunidade o join empresa e on e.id = o.empresa_id
+        ${canalLateral(tx as unknown as Sql)}
+       where o.status in ('nova', 'revisada') and ch.canal = 'whatsapp'`;
+    if (rev!.n > 0) return { criada: null, motivo: `"A revisar" ainda tem ${rev!.n} empresa(s) com WhatsApp` };
+
+    const [hoje] = await tx<{ n: number }[]>`
+      select count(*)::int as n from busca
+       where criado_por = ${CRIADO_POR_AUTO}
+         and (criado_em at time zone 'America/Sao_Paulo')::date = (now() at time zone 'America/Sao_Paulo')::date`;
+    if (hoje!.n >= maxDia) return { criada: null, motivo: `limite de ${maxDia} buscas automáticas por dia atingido` };
+
+    // Bairros × CNAE com empresas ativas que o motor nunca verificou
+    const linhas = await tx<{ uf: string; cidade: string; cnae: string; chave: string; bairro: string; pendentes: number }[]>`
+      select e.uf, e.municipio_nome as cidade, e.cnae_principal as cnae, e.bairro_normalizado as chave,
+             initcap(lower(mode() within group (order by e.bairro))) as bairro, count(*)::int as pendentes
+        from receita.estabelecimento e
+        left join motor.empresa_processada p on p.cnpj = e.cnpj
+       where e.situacao = 'ATIVA'
+         and coalesce(e.bairro_normalizado, '') <> ''
+         and e.cnae_principal = any(${TODOS_CNAES_ALVO}::text[])
+         and p.cnpj is null
+       group by e.uf, e.municipio_nome, e.cnae_principal, e.bairro_normalizado`;
+
+    // O que já foi pesquisado: nicho + cidade + termo de bairro (a busca casa o bairro por "contém")
+    const feitas = await tx<{ filtros: { uf?: string; cidade?: string; segmento?: string; bairros?: string[] } }[]>`select filtros from busca`;
+    const termos = new Map<string, string[]>();
+    for (const { filtros: f } of feitas) {
+      if (!f.segmento || !f.bairros?.length) continue;
+      const k = `${(f.uf ?? '').toUpperCase()}#${normCidade(f.cidade ?? '')}#${f.segmento}`;
+      termos.set(k, [...(termos.get(k) ?? []), ...f.bairros.map((b) => normalizarNome(b)).filter(Boolean)]);
+    }
+
+    // Candidatos por nicho (uf + cidade + segmento) → bairros ainda não pesquisados
+    const grupos = new Map<string, { uf: string; cidade: string; segmento: string; bairros: Map<string, { nome: string; pendentes: number }> }>();
+    for (const l of linhas) {
+      const seg = segmentoPorCnae(l.cnae);
+      if (!seg) continue;
+      const k = `${l.uf.toUpperCase()}#${normCidade(l.cidade)}#${seg.id}`;
+      if ((termos.get(k) ?? []).some((t) => l.chave.includes(t))) continue;
+      const g = grupos.get(k) ?? { uf: l.uf.toUpperCase(), cidade: l.cidade, segmento: seg.id, bairros: new Map() };
+      const b = g.bairros.get(l.chave) ?? { nome: nomeBairro(l.bairro), pendentes: 0 };
+      b.pendentes += l.pendentes;
+      g.bairros.set(l.chave, b);
+      grupos.set(k, g);
+    }
+    if (grupos.size === 0) return { criada: null, motivo: 'todos os nichos e bairros da base já foram pesquisados' };
+
+    const [g] = sortear([...grupos.values()], 1, aleatorio);
+    const escolhidos = sortear([...g!.bairros.values()], nBairros, aleatorio);
+    const filtros = FiltrosBusca.parse({
+      uf: g!.uf, cidade: nomeBairro(g!.cidade.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase())),
+      segmento: g!.segmento, bairros: escolhidos.map((b) => b.nome),
+      quantidade_desejada: Math.min(quantidade, escolhidos.reduce((s, b) => s + b.pendentes, 0)),
+    });
+    const [b] = await tx<{ id: string }[]>`
+      insert into busca (filtros, criado_por) values (${tx.json(filtros as never)}, ${CRIADO_POR_AUTO}) returning id`;
+    return {
+      criada: { id: b!.id, segmento: filtros.segmento, cidade: filtros.cidade, bairros: filtros.bairros, quantidade: filtros.quantidade_desejada },
+      motivo: '"A revisar" sem empresas com WhatsApp',
+    };
+  }) as Promise<ResultadoBuscaAuto>;
+}

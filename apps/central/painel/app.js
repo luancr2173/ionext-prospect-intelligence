@@ -144,7 +144,7 @@ const CLASSES = {
   PENDENTE: 'Verificação pendente',
 };
 const STATUS = {
-  nova: 'Nova', revisada: 'Revisada', aprovada_para_contato: 'Aprovada para o Neo', abordada: 'Abordada',
+  nova: 'Nova', revisada: 'Revisada', aprovada_para_contato: 'Na fila da Julia', abordada: 'Abordada',
   respondeu: 'Respondeu', reuniao: 'Reunião', proposta: 'Proposta', ganha: 'Ganha', perdida: 'Perdida', descartada: 'Descartada', obsoleta: 'Desatualizada',
 };
 const STATUS_BUSCA = { planejada: 'Na fila', executando: 'Em andamento', concluida: 'Concluída', falhou: 'Falhou', cancelada: 'Cancelada', reprocessar: 'Reprocessando' };
@@ -207,8 +207,8 @@ const ICONE_WA = () => {
   return svg;
 };
 const chipCanal = (canal, telefone) => {
-  if (canal === 'whatsapp') return h('span', { class: 'canal canal-wa', title: 'Celular comercial: o Neo pode abordar' }, ICONE_WA(), telFmt(telefone) || 'WhatsApp');
-  if (canal === 'fixo') return h('span', { class: 'canal canal-fixo', title: 'Só telefone fixo: o Neo não aborda' }, 'Fixo ', telFmt(telefone));
+  if (canal === 'whatsapp') return h('span', { class: 'canal canal-wa', title: 'Celular comercial: a Julia pode abordar' }, ICONE_WA(), telFmt(telefone) || 'WhatsApp');
+  if (canal === 'fixo') return h('span', { class: 'canal canal-fixo', title: 'Só telefone fixo: a Julia não aborda' }, 'Fixo ', telFmt(telefone));
   if (canal === 'email') return h('span', { class: 'canal canal-fixo' }, 'Só e-mail');
   return h('span', { class: 'canal canal-nada' }, 'Sem contato');
 };
@@ -478,7 +478,7 @@ function listaBuscas(buscas) {
     return h('div', { class: 'item' },
       h('div', {},
         h('div', { class: 'item-titulo' }, nomeSegmento(f.segmento)),
-        h('div', { class: 'item-sub' }, [(f.bairros || []).join(', ') || f.cidade, `${b.empresas} empresas`, quando(b.criado_em)].filter(Boolean).join(' · ')),
+        h('div', { class: 'item-sub' }, [b.criado_por === 'auto' && 'Automática', (f.bairros || []).join(', ') || f.cidade, `${b.empresas} empresas`, quando(b.criado_em)].filter(Boolean).join(' · ')),
         andando && h('div', { class: 'progresso' }, h('span', { style: { width: `${pct}%` } }))),
       h('div', { class: 'acoes' },
         h('span', { class: `etiqueta ${b.status === 'concluida' ? 'e-ok' : b.status === 'falhou' ? 'e-erro' : andando ? 'e-alerta' : ''}` },
@@ -739,7 +739,7 @@ async function telaEmpresas(params) {
 // ------------------------------------------------------------------ funil (CRM)
 const ETAPAS = [
   ['revisar', 'A revisar', 'revisada'],
-  ['aprovada_para_contato', 'Na fila do Neo', 'aprovada_para_contato'],
+  ['aprovada_para_contato', 'Na fila da Julia', 'aprovada_para_contato'],
   ['abordada', 'Abordadas', 'abordada'],
   ['respondeu', 'Responderam', 'respondeu'],
   ['reuniao', 'Reunião marcada', 'reuniao'],
@@ -785,7 +785,7 @@ async function telaFunil(params) {
       if (!m) { render(); return; } // cancelou: o cartão volta para onde estava
       extra = m;
     }
-    if (status === 'aprovada_para_contato' && op.canal !== 'whatsapp') aviso('Sem WhatsApp: aprovada, mas o Neo não vai abordar esta empresa.');
+    if (status === 'aprovada_para_contato' && op.canal !== 'whatsapp') aviso('Sem WhatsApp: aprovada, mas a Julia não vai abordar esta empresa.');
     try {
       await api('PATCH', `/v1/oportunidades/${op.id}`, { status, ...extra });
       if (!(status === 'aprovada_para_contato' && op.canal !== 'whatsapp')) aviso(`Movida para “${STATUS[status]}”.`);
@@ -801,7 +801,7 @@ async function telaFunil(params) {
       h('option', { value: 'descartada' }, 'Descartar'));
     const envio = op.ultimo_envio;
     const linhaNeo = envio
-      ? `Neo: ${envio.tipo === 'primeira' ? '1ª mensagem' : 'follow-up'} ${envio.status === 'enviado' ? 'enviada' : envio.status} ${relativo(envio.quando)}`
+      ? `Julia: ${envio.tipo === 'primeira' ? '1ª mensagem' : 'follow-up'} ${envio.status === 'enviado' ? 'enviada' : envio.status} ${relativo(envio.quando)}`
       : null;
     return h('article', {
       class: `card-op${op.canal === 'whatsapp' ? '' : ' sem-zap'}${parada(op) ? ' parada' : ''}`, draggable: 'true', tabindex: '0',
@@ -817,7 +817,7 @@ async function telaFunil(params) {
       h('div', { class: 'card-topo' }, h('span', { class: 'card-nome' }, op.nome_fantasia), h('span', { class: 'score' }, op.lead_score ?? '—')),
       h('div', { class: 'item-sub' }, [op.bairro, TIPO_OP[op.tipo]].filter(Boolean).join(' · ')),
       h('div', { class: 'card-linha' }, chipCanal(op.canal, op.telefone), etiquetaPrioridade(op.prioridade),
-        op.oferta && h('span', { class: 'card-oferta', title: 'O que o Neo oferece primeiro' }, `Oferta: ${OFERTA_CURTA[op.oferta] || op.oferta}`)),
+        op.oferta && h('span', { class: 'card-oferta', title: 'O que a Julia oferece primeiro' }, `Oferta: ${OFERTA_CURTA[op.oferta] || op.oferta}`)),
       op.etapa === 'reuniao' && op.reuniao_em && h('div', { class: 'card-negocio' }, `Reunião ${diaReuniao(op.reuniao_em)}`),
       ['proposta', 'ganha', 'perdida'].includes(op.etapa) && (op.proposta_valor != null || op.previsao_fechamento) && h('div', { class: 'card-negocio' },
         [op.proposta_valor != null && moeda(op.proposta_valor), op.etapa === 'proposta' && op.previsao_fechamento && `fecha ${dataCurta(op.previsao_fechamento)}`].filter(Boolean).join(' · ')),
@@ -883,7 +883,7 @@ async function telaFunil(params) {
     h('div', { class: 'cabecalho' }, h('div', {},
       h('span', { class: 'indice mono' }, '(02) — CRM'),
       h('h1', {}, 'Fu', h('em', {}, 'nil')),
-      h('p', { class: 'legenda' }, 'Arraste os cartões entre as etapas ou use “Mover para…”. O Neo só aborda quem está em “Na fila do Neo” e tem WhatsApp.'))),
+      h('p', { class: 'legenda' }, 'Arraste os cartões entre as etapas ou use “Mover para…”. A Julia só aborda quem está em “Na fila da Julia” e tem WhatsApp. Quando “A revisar” fica sem empresas com WhatsApp, uma busca nova começa sozinha.'))),
     h('div', { class: 'linha-filtros' },
       h('div', { class: 'abas-canal' }, filtro('', 'Todos os canais'), filtro('whatsapp', 'Com WhatsApp'), filtro('fixo', 'Só telefone fixo')),
       buscaFunil),
@@ -2412,8 +2412,8 @@ function confirmarNaoContatar(empresa, contatos) {
         h('ul', { class: 'nc-efeitos ok' },
           h('li', {}, r.bloqueados.length === 1 ? '1 contato bloqueado' : `${r.bloqueados.length} contatos bloqueados`, ': ', r.bloqueados.map(rotuloBloqueio).join(' · ')),
           h('li', {}, r.oportunidades_descartadas
-            ? `${r.oportunidades_descartadas} oportunidade${r.oportunidades_descartadas === 1 ? '' : 's'} descartada${r.oportunidades_descartadas === 1 ? '' : 's'} — saiu da fila do Neo`
-            : 'Nenhuma oportunidade aberta — já estava fora da fila do Neo'),
+            ? `${r.oportunidades_descartadas} oportunidade${r.oportunidades_descartadas === 1 ? '' : 's'} descartada${r.oportunidades_descartadas === 1 ? '' : 's'} — saiu da fila da Julia`
+            : 'Nenhuma oportunidade aberta — já estava fora da fila da Julia'),
           r.outras_empresas ? h('li', {}, `${r.outras_empresas} outra${r.outras_empresas === 1 ? '' : 's'} empresa${r.outras_empresas === 1 ? '' : 's'} com o mesmo contato também saiu da fila`) : null,
           h('li', {}, `Registrado em ${quando(new Date().toISOString())} na linha do tempo.`)),
         h('div', { class: 'acoes' }, h('button', { class: 'botao pequeno azul', type: 'button', onclick: () => fechar(), autofocus: true }, 'Entendi'))));
@@ -2455,7 +2455,7 @@ function cartaoAcoes(op, empresa, ficha) {
       // o Neo aborda todos os tipos (A, B, C e D), cada um com a sua oferta
       ['nova', 'revisada'].includes(op.status) && h('button', { class: 'botao azul', onclick: () => mudar('aprovada_para_contato', 'Aprovada para o Neo.') }, 'Aprovar para o Neo'),
       op.status === 'nova' && h('button', { class: 'botao', onclick: () => mudar('revisada', 'Marcada como revisada.') }, 'Marcar revisada'),
-      op.status === 'aprovada_para_contato' && h('button', { class: 'botao', onclick: () => mudar('revisada', 'Tirada da fila do Neo.') }, 'Tirar da fila do Neo'),
+      op.status === 'aprovada_para_contato' && h('button', { class: 'botao', onclick: () => mudar('revisada', 'Tirada da fila da Julia.') }, 'Tirar da fila da Julia'),
       // depois do contato: etapas do funil
       ['abordada', 'respondeu'].includes(op.status) && h('button', { class: 'botao azul', onclick: () => mudar('reuniao', 'Reunião marcada. Informe o dia em “Negócio”.') }, 'Reunião marcada'),
       ['abordada', 'respondeu', 'reuniao'].includes(op.status) && h('button', { class: op.status === 'reuniao' ? 'botao azul' : 'botao', onclick: () => mudar('proposta', 'Proposta enviada. Informe o valor em “Negócio”.') }, 'Proposta enviada'),

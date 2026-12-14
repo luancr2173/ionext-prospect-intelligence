@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Sql } from '../db.ts';
+import { buscaAutomatica } from '../servicos/buscaAutomatica.ts';
 
 export const FiltrosBusca = z.object({
   pais: z.string().length(2).default('BR'),
@@ -35,6 +36,15 @@ export function rotasBuscas(app: FastifyInstance, sql: Sql) {
     const [b] = await sql`insert into busca (filtros, criado_por) values (${sql.json(filtros as never)}, ${req.cliente})
                           returning id, status, criado_em`;
     return reply.code(201).send(b);
+  });
+
+  /**
+   * Busca automática (o worker do Motor 01 chama de tempos em tempos): se "A revisar" não tem empresa com
+   * WhatsApp e nada está rodando, cria uma busca com nicho e bairros sorteados que ainda não foram pesquisados.
+   */
+  app.post('/buscas/automatica', async (_req, reply) => {
+    const r = await buscaAutomatica(sql);
+    return reply.code(r.criada ? 201 : 200).send(r);
   });
 
   /** O Motor 01 informa o andamento da busca. */

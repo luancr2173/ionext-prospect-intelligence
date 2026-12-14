@@ -39,6 +39,11 @@ export class ClienteCentral {
   listarBuscas(status: string[]) {
     return this.req<{ id: string; status: string }[]>('GET', `/v1/buscas?status=${encodeURIComponent(status.join(','))}`);
   }
+  /** Pede à Central uma busca automática (ela só cria se "A revisar" estiver sem empresas com WhatsApp). */
+  buscaAutomatica() {
+    return this.req<{ criada: { id: string; segmento: string; cidade: string; bairros: string[]; quantidade: number } | null; motivo: string }>(
+      'POST', '/v1/buscas/automatica');
+  }
   reportarStatus(nome: string, dados: Record<string, unknown>) {
     return this.req('PUT', `/v1/motores/${nome}`, dados);
   }
