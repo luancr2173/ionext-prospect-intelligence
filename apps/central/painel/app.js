@@ -294,7 +294,7 @@ async function telaInicio() {
       kpi('Empresas analisadas', t.empresas),
       kpi('Oportunidades abertas', t.oportunidades, 'sem site, só redes ou site fraco', true),
       kpi('Alta prioridade', t.alta_prioridade, 'score 70 ou mais'),
-      kpi('Aguardando sua revisão', t.aguardando_revisao, t.aprovadas ? `${t.aprovadas} já aprovadas para o Neo` : 'nenhuma aprovada ainda')),
+      kpi('Aguardando sua revisão', t.aguardando_revisao, t.aprovadas ? `${t.aprovadas} já aprovadas para a Julia` : 'nenhuma aprovada ainda')),
 
     h('div', { class: 'grade grade-2 estica', style: { marginTop: '16px' } },
       h('div', { class: 'pilha' }, cartaoOptOutRevisar(optouts), cartaoHoje(hoje, respostas), cartaoRespostas(respostas)),
@@ -359,7 +359,7 @@ function cartaoOptOutRevisar(r) {
     ev.preventDefault();
     try {
       await api('POST', '/v1/opt-out/revisar', { chave: x.chave, valor: x.valor, decisao });
-      aviso(decisao === 'manter' ? 'Bloqueio confirmado.' : 'Bloqueio desfeito. A conversa ficou com você; o Neo não retoma sozinho.');
+      aviso(decisao === 'manter' ? 'Bloqueio confirmado.' : 'Bloqueio desfeito. A conversa ficou com você; a Julia não retoma sozinha.');
       render();
     } catch (e) { aviso(e.message); }
   };
@@ -398,14 +398,14 @@ function cartaoRespostas(respostas) {
       h('h2', {}, 'Res', h('em', {}, 'postas')),
       itens.length > 0 && h('span', { class: 'contador' }, itens.length)),
     itens.length === 0
-      ? h('div', { class: 'hoje-vazio' }, 'Nenhuma resposta esperando. Quando uma empresa responder o Neo, ela aparece aqui.')
+      ? h('div', { class: 'hoje-vazio' }, 'Nenhuma resposta esperando. Quando uma empresa responder a Julia, ela aparece aqui.')
       : h('div', { class: 'respostas' }, itens.slice(0, 6).map((x) => h('a', { class: 'resposta', href: `#/empresa/${x.empresa_id}` },
         h('div', { class: 'resposta-topo' },
           h('span', { class: 'item-titulo' }, x.nome_fantasia),
           h('span', { class: 'espera', title: `Recebida em ${quando(x.recebida_em)}` }, relativo(x.recebida_em))),
         h('div', { class: 'resposta-texto' }, x.ultima_mensagem || '(mensagem sem texto)'),
         h('div', { class: 'resposta-rodape' },
-          h('span', { class: 'item-sub' }, x.neo_pausado_em ? h('b', { class: 'assumida' }, 'Com você') : 'Neo respondendo',
+          h('span', { class: 'item-sub' }, x.neo_pausado_em ? h('b', { class: 'assumida' }, 'Com você') : 'Julia respondendo',
             ' · ', [STATUS[x.status], x.novas > 1 && `${x.novas} mensagens novas`, x.bairro].filter(Boolean).join(' · ')),
           h('span', { class: 'resposta-acoes' }, chipCanal(x.canal, x.telefone),
             h('button', { class: 'botao pequeno', type: 'button', title: 'Tira da caixa até chegar uma mensagem nova', onclick: jaVi(x) }, 'Já vi')))))),
@@ -422,7 +422,7 @@ function cartaoConversao(f, valores, perdas) {
   const fechadas = (f.ganhas || 0) + (f.perdidas || 0);
   return h('div', { class: 'cartao' },
     h('h2', {}, 'Con', h('em', {}, 'versão')),
-    base === 0 ? h('p', { class: 'legenda' }, 'Aparece assim que o Neo fizer as primeiras abordagens.') : [
+    base === 0 ? h('p', { class: 'legenda' }, 'Aparece assim que a Julia fizer as primeiras abordagens.') : [
       h('div', { class: 'conversao' }, passos.map(([rotulo, valor], i) => h('div', { class: 'passo' },
         h('span', { class: 'passo-rotulo' }, rotulo),
         h('span', { class: 'trilho' }, h('span', { style: { width: `${Math.max(pct(valor, base), valor ? 2 : 0)}%` } })),
@@ -662,10 +662,10 @@ async function telaEmpresas(params) {
     const comSite = r.itens.filter((e) => selecionadas.has(e.oportunidade_id) && e.oportunidade && e.oportunidade !== 'A').length;
     barra.replaceChildren(
       h('span', {}, `${selecionadas.size} selecionada${selecionadas.size > 1 ? 's' : ''}`),
-      semZap > 0 && h('span', { class: 'ajuda' }, `${semZap} sem WhatsApp: o Neo não vai abordar essas.`),
-      comSite > 0 && h('span', { class: 'ajuda' }, `${comSite} com site (B/C/D): não vão para o Neo.`),
+      semZap > 0 && h('span', { class: 'ajuda' }, `${semZap} sem WhatsApp: a Julia não vai abordar essas.`),
+      comSite > 0 && h('span', { class: 'ajuda' }, `${comSite} com site (B/C/D): não vão para a Julia.`),
       h('div', { class: 'acoes' },
-        h('button', { class: 'botao azul pequeno', onclick: () => emLote('aprovada_para_contato', 'aprovadas para o Neo') }, 'Aprovar para o Neo'),
+        h('button', { class: 'botao azul pequeno', onclick: () => emLote('aprovada_para_contato', 'aprovadas para a Julia') }, 'Aprovar para a Julia'),
         h('button', { class: 'botao pequeno', onclick: () => emLote('revisada', 'marcadas como revisadas') }, 'Marcar revisadas'),
         h('button', { class: 'botao pequeno', onclick: () => emLote('descartada', 'descartadas') }, 'Descartar'),
         h('button', { class: 'botao-texto', onclick: () => { selecionadas.clear(); document.querySelectorAll('.tabela input[type=checkbox]').forEach((c) => { c.checked = false; }); atualizarBarra(); } }, 'Limpar')));
@@ -701,7 +701,7 @@ async function telaEmpresas(params) {
           const q = new URLSearchParams(Object.entries(filtros).filter(([k, v]) => v && k !== 'pagina').map(([k, v]) => [k, String(v)]));
           const link = (formato, rotulo, dica) => { q.set('formato', formato); return h('a', { class: 'botao pequeno', href: `/v1/empresas/exportar?${q}`, download: '', title: dica }, rotulo); };
           return r.total > 0 ? [link('csv', 'Exportar CSV', 'Planilha (Excel) com a lista filtrada, até 5.000 empresas. Empresas com opt-out ficam de fora.'),
-            link('json', 'JSON', 'Para integrar com outro CRM ou com o Neo.')] : [];
+            link('json', 'JSON', 'Para integrar com outro CRM ou com a Julia.')] : [];
         })())),
     h('div', { class: 'abas-canal', role: 'tablist', 'aria-label': 'Canal de contato' },
       aba('', 'Todas', totalCanais),
@@ -715,7 +715,7 @@ async function telaEmpresas(params) {
       sel('prioridade', { alta: 'Alta', media: 'Média', baixa: 'Baixa' }, 'Toda prioridade'),
       sel('status', STATUS, 'Todo status')),
     filtros.canal !== 'fixo' ? '' : h('p', { class: 'ajuda', style: { margin: '-6px 0 14px' } },
-      'Telefone fixo não tem WhatsApp: o Neo não aborda essas empresas. Dá para ligar ou procurar um celular no perfil do Google e registrar na “Verificação manual” da ficha.'),
+      'Telefone fixo não tem WhatsApp: a Julia não aborda essas empresas. Dá para ligar ou procurar um celular no perfil do Google e registrar na “Verificação manual” da ficha.'),
     barra,
     h('div', { class: 'cartao', style: { padding: '14px 10px' } },
       r.itens.length === 0 ? h('div', { class: 'vazio' }, 'Nenhuma empresa com esses filtros.') :
@@ -1362,7 +1362,7 @@ async function telaCalendario(params) {
 }
 
 // ------------------------------------------------------------------ resultados
-/** Do que o Neo abordou: onde respondem, marcam reunião e fecham. Grupos com menos de 10 abordagens aparecem como amostra pequena. */
+/** Do que a Julia abordou: onde respondem, marcam reunião e fecham. Grupos com menos de 10 abordagens aparecem como amostra pequena. */
 async function telaResultados(params) {
   const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
   const periodo = params.get('periodo') || '';
@@ -1403,11 +1403,11 @@ async function telaResultados(params) {
     h('div', { class: 'cabecalho' }, h('div', {},
       h('span', { class: 'indice mono' }, '(04) — Resultado'),
       h('h1', {}, 'Resul', h('em', {}, 'tados')),
-      h('p', { class: 'legenda' }, 'Do que o Neo abordou: onde as empresas respondem, marcam reunião e fecham.'))),
+      h('p', { class: 'legenda' }, 'Do que a Julia abordou: onde as empresas respondem, marcam reunião e fecham.'))),
     h('div', { class: 'linha-filtros' },
       h('div', { class: 'abas-canal' }, aba('', 'Tudo'), aba('90', '90 dias'), aba('30', '30 dias'), aba('7', '7 dias'))),
     ...(t.abordadas === 0
-      ? [h('div', { class: 'cartao' }, h('div', { class: 'hoje-vazio' }, 'Nenhuma abordagem real do Neo no período. Os resultados aparecem assim que as primeiras mensagens saírem.'))]
+      ? [h('div', { class: 'cartao' }, h('div', { class: 'hoje-vazio' }, 'Nenhuma abordagem real da Julia no período. Os resultados aparecem assim que as primeiras mensagens saírem.'))]
       : [
         h('div', { class: 'grade grade-4' },
           kpi('Abordadas', t.abordadas.toLocaleString('pt-BR'), periodo ? `nos últimos ${periodo} dias` : 'desde o início'),
@@ -2047,7 +2047,7 @@ async function telaEmpresa(id) {
       h('div', {},
         h('strong', {}, 'Não contatar'),
         h('p', {}, `Registrado em ${quando(f.nao_contatar[0].registrado_em)}${f.nao_contatar[0].motivo ? ` · ${f.nao_contatar[0].motivo}` : ''}.`,
-          ' O Neo não envia mensagens e a empresa não volta em buscas.'),
+          ' A Julia não envia mensagens e a empresa não volta em buscas.'),
         h('p', { class: 'faixa-nc-alvos' }, 'Bloqueado: ', f.nao_contatar.map(rotuloBloqueio).join(' · ')))),
     h('div', { class: 'cabecalho' }, h('div', {},
       h('h1', {}, e.nome_fantasia),
@@ -2056,7 +2056,7 @@ async function telaEmpresa(id) {
         chipCanal(f.neo && f.neo.whatsapp ? 'whatsapp' : (f.contatos.some((c) => c.tipo === 'telefone' || c.tipo === 'whatsapp') ? 'fixo' : (f.contatos.some((c) => c.tipo === 'email') ? 'email' : 'sem_contato')),
           f.neo && f.neo.whatsapp ? f.neo.whatsapp.numero : (f.contatos.find((c) => c.tipo === 'telefone') || {}).valor),
         op && h('span', { class: 'etiqueta e-alta' }, STATUS[op.status] || op.status),
-        op && op.neo_pausado_em && h('span', { class: 'etiqueta e-alerta', title: `Desde ${quando(op.neo_pausado_em)}` }, 'Conversa com você · Neo pausado'),
+        op && op.neo_pausado_em && h('span', { class: 'etiqueta e-alerta', title: `Desde ${quando(op.neo_pausado_em)}` }, 'Conversa com você · Julia pausada'),
         op && op.status === 'perdida' && op.motivo_perda && h('span', { class: 'etiqueta e-baixa', title: op.motivo_perda_obs || '' }, `Motivo: ${MOTIVOS_PERDA[op.motivo_perda].toLowerCase()}`),
         op && op.dias_na_etapa != null && h('span', { class: 'dias' }, op.dias_na_etapa < 1 ? 'nesta etapa desde hoje' : `nesta etapa há ${op.dias_na_etapa} d`),
         etiquetaClasse(p && p.classificacao),
@@ -2108,7 +2108,7 @@ async function telaEmpresa(id) {
             f.contatos.map((c) => h('div', { class: 'contato' },
               h('div', {}, h('div', {}, /^https?:/.test(c.valor) ? linkSeguro(c.valor) : c.valor),
                 h('small', {}, `${c.tipo} · fonte: ${c.fonte === 'receita' ? 'cadastro da Receita' : (c.fonte || '—')}`),
-                c.suspeito && h('small', { class: 'contato-alerta' }, `Provavelmente não é da empresa: ${c.suspeito}. O Neo não usa este número.`),
+                c.suspeito && h('small', { class: 'contato-alerta' }, `Provavelmente não é da empresa: ${c.suspeito}. A Julia não usa este número.`),
                 !c.suspeito && c.fonte === 'receita' && ['telefone', 'whatsapp'].includes(c.tipo) && h('small', { class: 'contato-nota' }, 'Telefone do cadastro: às vezes é do contador. Vale conferir.')),
               c.suspeito
                 ? h('span', { class: 'etiqueta e-erro' }, 'de terceiro?')
@@ -2123,13 +2123,13 @@ async function telaEmpresa(id) {
 function linhaDoTempo(f, op) {
   const eventos = [];
   (f.neo ? f.neo.envios : []).filter((x) => !x.teste && x.status === 'enviado').forEach((x) => eventos.push({
-    quando: x.enviado_em, tipo: 'saida', titulo: x.tipo === 'primeira' ? 'Neo enviou a primeira mensagem' : 'Neo enviou o follow-up', texto: x.mensagem }));
+    quando: x.enviado_em, tipo: 'saida', titulo: x.tipo === 'primeira' ? 'Julia enviou a primeira mensagem' : 'Julia enviou o follow-up', texto: x.mensagem }));
   (op ? op.interacoes || [] : []).forEach((i) => {
     if (i.registrado_por === 'neo' && i.direcao === 'saida' && /^(Primeira mensagem|Follow-up):/.test(i.resumo)) return; // já aparece pelo envio
     const doNeo = i.registrado_por === 'neo' && i.direcao === 'saida';
     const respostaNeo = doNeo && i.resumo.startsWith('Neo: ');
     eventos.push({ quando: i.registrado_em, tipo: respostaNeo ? 'neo' : i.direcao,
-      titulo: i.direcao === 'entrada' ? 'Mensagem da empresa' : respostaNeo ? 'Neo respondeu' : doNeo ? 'Neo' : `Anotação · ${i.registrado_por}`,
+      titulo: i.direcao === 'entrada' ? 'Mensagem da empresa' : respostaNeo ? 'Julia respondeu' : doNeo ? 'Julia' : `Anotação · ${i.registrado_por}`,
       texto: respostaNeo ? i.resumo.slice(5) : i.resumo });
   });
   (op ? op.etapas || [] : []).forEach((x) => eventos.push({
@@ -2158,16 +2158,16 @@ function controleNeo(neo, op) {
   const pausar = (pausado) => async () => {
     try {
       await api('POST', `/v1/oportunidades/${op.id}/neo`, { pausado });
-      aviso(pausado ? 'Conversa assumida: o Neo parou de responder esta empresa.' : 'Conversa devolvida ao Neo.');
+      aviso(pausado ? 'Conversa assumida: a Julia parou de responder esta empresa.' : 'Conversa devolvida à Julia.');
       render();
     } catch (e) { aviso(e.message); }
   };
   if (!conversou) return null;
   return h('div', { class: `controle-neo${op.neo_pausado_em ? ' pausado' : ''}` },
     op.neo_pausado_em
-      ? [h('div', {}, h('b', {}, 'A conversa está com você.'), h('div', { class: 'item-sub' }, `O Neo não responde nem manda follow-up desde ${quando(op.neo_pausado_em)}. Responda pelo WhatsApp da IONEXT.`)),
-        h('button', { class: 'botao pequeno', type: 'button', onclick: pausar(false) }, 'Devolver ao Neo')]
-      : [h('div', {}, h('b', {}, 'O Neo está conduzindo.'), h('div', { class: 'item-sub' }, 'Assuma quando quiser falar você mesmo: ele para de responder esta empresa.')),
+      ? [h('div', {}, h('b', {}, 'A conversa está com você.'), h('div', { class: 'item-sub' }, `A Julia não responde nem manda follow-up desde ${quando(op.neo_pausado_em)}. Responda pelo WhatsApp da IONEXT.`)),
+        h('button', { class: 'botao pequeno', type: 'button', onclick: pausar(false) }, 'Devolver à Julia')]
+      : [h('div', {}, h('b', {}, 'A Julia está conduzindo.'), h('div', { class: 'item-sub' }, 'Assuma quando quiser falar você mesmo: ela para de responder esta empresa.')),
         h('button', { class: 'botao pequeno azul', type: 'button', onclick: pausar(true) }, 'Assumir conversa')]);
 }
 
@@ -2178,7 +2178,7 @@ function cartaoOferta(op) {
   const o = op.oferta;
   if (!o) return null;
   return h('div', { class: 'cartao' },
-    h('h2', {}, 'Oferta do Neo'),
+    h('h2', {}, 'Oferta da Julia'),
     h('p', {}, h('b', {}, o.nome.charAt(0).toUpperCase() + o.nome.slice(1))),
     h('p', { class: 'legenda' }, o.porque),
     o.ganhos && h('ul', { class: 'oferta-ganhos' }, o.ganhos.map((g) => h('li', {}, g))),
@@ -2191,12 +2191,12 @@ function cartaoNeo(neo) {
   const classe = { reservado: 'e-media', enviado: 'e-ok', falhou: 'e-baixa', cancelado: 'e-baixa' };
   const semZap = neo.envios.find((x) => x.erro === 'número sem WhatsApp');
   return h('div', { class: 'cartao' },
-    h('h2', {}, 'Neo (WhatsApp)'),
+    h('h2', {}, 'Julia (WhatsApp)'),
     neo.whatsapp
       ? h('p', {}, `Número para abordagem: ${neo.whatsapp.numero}`, h('br'), h('small', { class: 'legenda' }, `celular comercial · fonte: ${neo.whatsapp.fonte}`))
       : semZap
-        ? h('p', { class: 'ajuda' }, `O número ${telFmt(semZap.telefone || semZap.destino)} não tem WhatsApp (conferido em ${quando(semZap.reservado_em)}). O Neo não vai abordar esta empresa; ligue ou procure outro contato.`)
-        : h('p', { class: 'ajuda' }, 'Sem celular comercial confirmado. O Neo não aborda telefone fixo; mesmo aprovada, esta empresa não entra na fila.'),
+        ? h('p', { class: 'ajuda' }, `O número ${telFmt(semZap.telefone || semZap.destino)} não tem WhatsApp (conferido em ${quando(semZap.reservado_em)}). A Julia não vai abordar esta empresa; ligue ou procure outro contato.`)
+        : h('p', { class: 'ajuda' }, 'Sem celular comercial confirmado. A Julia não aborda telefone fixo; mesmo aprovada, esta empresa não entra na fila.'),
     neo.envios.length === 0 ? h('p', { class: 'legenda' }, 'Nenhuma mensagem até agora.') :
       neo.envios.map((x) => h('div', { class: 'evid' },
         h('span', { class: `etiqueta ${classe[x.status] || ''}` }, rotulo[x.status] || x.status),
@@ -2392,7 +2392,7 @@ function confirmarNaoContatar(empresa, contatos) {
       h('h2', { id: 'dlg-nc-titulo' }, 'Não contatar ', h('em', {}, empresa.nome_fantasia), '?'),
       h('p', { class: 'legenda' }, 'Use quando a empresa pediu para não receber mensagens (LGPD). Ao confirmar:'),
       h('ul', { class: 'nc-efeitos' },
-        h('li', {}, 'o Neo não manda mais nenhuma mensagem e a empresa sai da fila;'),
+        h('li', {}, 'a Julia não manda mais nenhuma mensagem e a empresa sai da fila;'),
         h('li', {}, 'as oportunidades abertas dela são descartadas do funil;'),
         h('li', {}, 'ela não volta em buscas futuras.')),
         unicos.length ? h('div', { class: 'nc-alvos' }, h('span', { class: 'kpi-rotulo' }, 'Será bloqueado'),
@@ -2453,7 +2453,7 @@ function cartaoAcoes(op, empresa, ficha) {
     h('div', { class: 'acoes' },
       // antes do contato: revisar e aprovar para o Neo
       // o Neo aborda todos os tipos (A, B, C e D), cada um com a sua oferta
-      ['nova', 'revisada'].includes(op.status) && h('button', { class: 'botao azul', onclick: () => mudar('aprovada_para_contato', 'Aprovada para o Neo.') }, 'Aprovar para o Neo'),
+      ['nova', 'revisada'].includes(op.status) && h('button', { class: 'botao azul', onclick: () => mudar('aprovada_para_contato', 'Aprovada para a Julia.') }, 'Aprovar para a Julia'),
       op.status === 'nova' && h('button', { class: 'botao', onclick: () => mudar('revisada', 'Marcada como revisada.') }, 'Marcar revisada'),
       op.status === 'aprovada_para_contato' && h('button', { class: 'botao', onclick: () => mudar('revisada', 'Tirada da fila da Julia.') }, 'Tirar da fila da Julia'),
       // depois do contato: etapas do funil
@@ -2464,7 +2464,7 @@ function cartaoAcoes(op, empresa, ficha) {
       ['nova', 'revisada', 'aprovada_para_contato'].includes(op.status) && h('button', { class: 'botao', onclick: () => mudar('descartada', 'Descartada.') }, 'Descartar'),
       ['descartada', 'perdida', 'obsoleta'].includes(op.status) && h('button', { class: 'botao', onclick: () => mudar('nova', 'Reaberta.') }, 'Reabrir'),
       h('button', { class: 'botao perigo', onclick: confirmarOptOut }, ICONE_BLOQUEIO(15), 'Não contatar')),
-    h('p', { class: 'ajuda', style: { marginTop: '12px' } }, 'Nada é enviado automaticamente: o Neo só lê empresas aprovadas aqui.'));
+    h('p', { class: 'ajuda', style: { marginTop: '12px' } }, 'Nada é enviado automaticamente: a Julia só lê empresas aprovadas aqui.'));
 }
 
 /** Tarefas com data ("ligar terça", "enviar proposta"). As vencidas aparecem no "Para hoje". */
