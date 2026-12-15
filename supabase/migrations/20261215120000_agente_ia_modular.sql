@@ -1,7 +1,8 @@
 -- Agente de IA em módulos (15/12): o agente simples custa R$ 400/mês e cada função a mais soma ao valor.
 -- Ex.: simples + agendamento + follow-up = R$ 400 + 200 + 200 = R$ 800/mês.
 -- As funções adicionais (chave func_*) não têm faixa de mercado própria: são acréscimos sobre o agente simples.
--- As mensalidades separadas de Agendamento e Acompanhamento viram funções do agente (ficam inativas, dá para reativar).
+-- As mensalidades separadas de Agendamento e Acompanhamento viram funções do agente, e o agente não cobra implantação
+-- (os itens antigos ficam inativos, dá para reativar).
 
 -- 1) Agente de IA simples: a nova base mensal
 insert into public.servico (chave, nome, categoria, cobranca, unidade, descricao, preco, faixa_min, faixa_max, nota_mercado, fontes, ordem) values
@@ -16,9 +17,9 @@ on conflict (chave) do nothing;
 update public.servico set ativo = false, atualizado_em = now()
  where chave in ('agente_ia_mensal', 'agendamento_mensal', 'acompanhamento_mensal');
 
-update public.servico set ordem = 11, nome = 'Agente de IA — implantação', atualizado_em = now() where chave = 'agente_ia_implantacao';
-update public.servico set ordem = 22, nome = 'Agendamento — implantação da função', atualizado_em = now() where chave = 'agendamento_implantacao';
-update public.servico set ordem = 32, nome = 'Acompanhamento — implantação da função', atualizado_em = now() where chave = 'acompanhamento_implantacao';
+-- Sem taxa de implantação no agente (decisão do Luan, 15/12): só a mensalidade.
+update public.servico set ativo = false, atualizado_em = now()
+ where chave in ('agente_ia_implantacao', 'agendamento_implantacao', 'acompanhamento_implantacao');
 
 -- 2) Funções adicionais (mensais, somam ao agente simples)
 insert into public.servico (chave, nome, categoria, cobranca, unidade, descricao, preco, nota_mercado, ordem) values

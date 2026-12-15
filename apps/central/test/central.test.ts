@@ -714,7 +714,7 @@ describe.skipIf(!URL)('Central de Oportunidades (integração)', () => {
     const funcoes = lista.filter((s: { chave: string | null }) => s.chave?.startsWith('func_'));
     expect(funcoes.map((s: { chave: string }) => s.chave)).toEqual(expect.arrayContaining(['func_agendamento', 'func_followup']));
     expect(funcoes.every((s: { cobranca: string; preco: number }) => s.cobranca === 'mensal' && s.preco > 0)).toBe(true);
-    expect(lista.some((s: { chave: string }) => ['agente_ia_mensal', 'agendamento_mensal', 'acompanhamento_mensal'].includes(s.chave))).toBe(false);
+    expect(lista.some((s: { chave: string }) => ['agente_ia_mensal', 'agendamento_mensal', 'acompanhamento_mensal', 'agente_ia_implantacao', 'agendamento_implantacao', 'acompanhamento_implantacao'].includes(s.chave))).toBe(false);
     for (const s of lista.filter((x: { chave: string | null }) => !x.chave?.startsWith('func_'))) {
       // todo serviço do catálogo inicial tem faixa de mercado com fonte; o preço da IONEXT começa dentro dela
       expect(s.fontes.length).toBeGreaterThan(0);
