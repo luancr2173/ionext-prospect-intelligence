@@ -1849,7 +1849,8 @@ async function telaPrecificacao() {
 
   // ---- catálogo
   const faixa = (s) => s.faixa_min != null && s.faixa_max != null
-    ? `Mercado: ${moeda(s.faixa_min)} a ${moeda(s.faixa_max)}${UNIDADE_SERVICO[s.unidade]}` : 'Sem pesquisa de mercado (criado por você)';
+    ? `Mercado: ${moeda(s.faixa_min)} a ${moeda(s.faixa_max)}${UNIDADE_SERVICO[s.unidade]}`
+    : (s.chave || '').startsWith('func_') ? 'Função adicional: soma à mensalidade do agente simples' : 'Sem pesquisa de mercado (criado por você)';
   const posicao = (s) => {
     if (s.faixa_min == null || s.faixa_max == null || s.faixa_max <= s.faixa_min) return null;
     const p = Math.max(0, Math.min(100, ((s.preco - s.faixa_min) / (s.faixa_max - s.faixa_min)) * 100));
