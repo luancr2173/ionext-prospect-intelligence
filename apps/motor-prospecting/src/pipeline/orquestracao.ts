@@ -149,8 +149,16 @@ export async function prepararReprocesso(ctx: Contexto, buscaId: string): Promis
 }
 
 /** Métricas que o painel mostra: cota da busca web no mês, fila do Claude, base carregada. */
+/** A base da Receita só muda quando se roda carregar-receita: contar 150 mil linhas a cada 30 s pesava no banco. */
+let baseReceitaCache: { valor: unknown; em: number } | null = null;
+const BASE_RECEITA_TTL_MS = 30 * 60_000;
+
 export async function metricasMotor(ctx: Contexto) {
-  const [base] = await ctx.sql`select count(*)::int as estabelecimentos, max(referencia) as referencia from receita.estabelecimento`;
+  if (!baseReceitaCache || Date.now() - baseReceitaCache.em > BASE_RECEITA_TTL_MS) {
+    const [linha] = await ctx.sql`select count(*)::int as estabelecimentos, max(referencia) as referencia from receita.estabelecimento`;
+    baseReceitaCache = { valor: linha, em: Date.now() };
+  }
+  const base = baseReceitaCache.valor;
   const cota = await ctx.sql`select provedor, consultas from motor.uso_busca_web where mes = to_char(now(), 'YYYY-MM')`;
   const fila = await ctx.sql`select status, count(*)::int as total from motor.fila_busca_web group by status`;
   return {

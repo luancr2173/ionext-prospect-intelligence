@@ -52,38 +52,39 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
   });
 
   app.get('/painel/resumo', async () => {
-    const [totais] = await sql`
+    // As consultas são independentes: vão juntas ao banco em vez de uma depois da outra.
+    const [[totais], classificacoes, prioridades, motores, [funil], [valores], perdas] = await Promise.all([sql`
       select (select count(*)::int from empresa) as empresas,
              (select count(*)::int from oportunidade where status not in ('descartada','perdida')) as oportunidades,
              (select count(*)::int from oportunidade where prioridade = 'alta' and status not in ('descartada','perdida')) as alta_prioridade,
              (select count(*)::int from oportunidade where status in ('nova','revisada')) as aguardando_revisao,
              (select count(*)::int from oportunidade where status = 'aprovada_para_contato') as aprovadas,
-             (select count(*)::int from revisao_merge where status = 'pendente') as merges_pendentes`;
-    const classificacoes = await sql`
-      select classificacao, count(*)::int as total from presenca_digital group by 1 order by 2 desc`;
-    const prioridades = await sql`
+             (select count(*)::int from revisao_merge where status = 'pendente') as merges_pendentes`,
+    sql`
+      select classificacao, count(*)::int as total from presenca_digital group by 1 order by 2 desc`,
+    sql`
       select prioridade, count(*)::int as total from oportunidade
-       where status not in ('descartada','perdida') group by 1`;
-    const motores = await sql`select nome, dados, atualizado_em,
+       where status not in ('descartada','perdida') group by 1`,
+    sql`select nome, dados, atualizado_em,
                                      extract(epoch from now() - atualizado_em)::int as segundos_atras
-                                from motor_status order by nome`;
+                                from motor_status order by nome`,
     // Funil acumulado: quem está numa etapa já passou pelas anteriores ("perdida" conta só como abordada).
-    const [funil] = await sql`
+    sql`
       select count(*) filter (where status in ('abordada','respondeu','reuniao','proposta','ganha','perdida'))::int as abordadas,
              count(*) filter (where status in ('respondeu','reuniao','proposta','ganha'))::int as responderam,
              count(*) filter (where status in ('reuniao','proposta','ganha'))::int as reunioes,
              count(*) filter (where status in ('proposta','ganha'))::int as propostas,
              count(*) filter (where status = 'ganha')::int as ganhas,
              count(*) filter (where status = 'perdida')::int as perdidas
-        from oportunidade`;
+        from oportunidade`,
     // valores: em proposta agora e ganho no mês corrente (etapa_desde = quando virou "ganha")
-    const [valores] = await sql`
+    sql`
       select coalesce(sum(proposta_valor) filter (where status = 'proposta'), 0)::float as em_proposta,
              coalesce(sum(proposta_valor) filter (where status = 'ganha'
                and etapa_desde >= date_trunc('month', now() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo'), 0)::float as ganho_mes
-        from oportunidade`;
-    const perdas = await sql`select motivo_perda as motivo, count(*)::int as total from oportunidade
-                              where status = 'perdida' and motivo_perda is not null group by 1 order by 2 desc`;
+        from oportunidade`,
+    sql`select motivo_perda as motivo, count(*)::int as total from oportunidade
+                              where status = 'perdida' and motivo_perda is not null group by 1 order by 2 desc`]);
     return { totais, classificacoes, prioridades, motores, funil, valores, perdas };
   });
 
