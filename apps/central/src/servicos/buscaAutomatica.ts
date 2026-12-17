@@ -12,7 +12,7 @@ import { nomeBairro } from '../rotas/painel.ts';
  *
  * Ajustes em neo.config (sem a chave, vale o padrão):
  *   busca_auto_diaria     quantas buscas automáticas por dia, no máximo (padrão 6; 0 desliga)
- *   busca_auto_bairros    quantos bairros sorteados por busca (padrão 3)
+ *   busca_auto_bairros    no máximo quantos bairros por busca (padrão 12): sorteia bairros até somar busca_auto_quantidade empresas
  *   busca_auto_quantidade quantas empresas por busca, no máximo (padrão 100)
  */
 export const CRIADO_POR_AUTO = 'auto';
@@ -30,20 +30,16 @@ async function cfgNum(sql: Sql, chave: string, padrao: number): Promise<number> 
 
 const normCidade = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
-/** Sorteia `n` itens distintos. */
-function sortear<T>(lista: T[], n: number, aleatorio: () => number): T[] {
-  const copia = [...lista];
-  for (let i = copia.length - 1; i > 0; i--) {
-    const j = Math.floor(aleatorio() * (i + 1));
-    [copia[i], copia[j]] = [copia[j]!, copia[i]!];
-  }
-  return copia.slice(0, n);
+/** Ordem aleatória em que itens de peso maior tendem a vir antes (Efraimidis–Spirakis). */
+function sortearPorPeso<T>(lista: T[], peso: (x: T) => number, aleatorio: () => number): T[] {
+  return lista.map((x) => ({ x, k: Math.pow(Math.max(aleatorio(), 1e-12), 1 / Math.max(peso(x), 1)) }))
+    .sort((a, b) => b.k - a.k).map((y) => y.x);
 }
 
 export async function buscaAutomatica(sql: Sql, aleatorio: () => number = Math.random): Promise<ResultadoBuscaAuto> {
   const maxDia = await cfgNum(sql, 'busca_auto_diaria', 6);
   if (maxDia <= 0) return { criada: null, motivo: 'busca automática desligada (busca_auto_diaria = 0)' };
-  const nBairros = Math.max(1, Math.floor(await cfgNum(sql, 'busca_auto_bairros', 3)));
+  const nBairros = Math.max(1, Math.floor(await cfgNum(sql, 'busca_auto_bairros', 12)));
   const quantidade = Math.min(5000, Math.max(1, Math.floor(await cfgNum(sql, 'busca_auto_quantidade', 100))));
 
   return sql.begin(async (tx) => {
@@ -101,8 +97,18 @@ export async function buscaAutomatica(sql: Sql, aleatorio: () => number = Math.r
     }
     if (grupos.size === 0) return { criada: null, motivo: 'todos os nichos e bairros da base já foram pesquisados' };
 
-    const [g] = sortear([...grupos.values()], 1, aleatorio);
-    const escolhidos = sortear([...g!.bairros.values()], nBairros, aleatorio);
+    // Busca pequena quase não traz WhatsApp (ex.: 4 empresas → 1 contato): o sorteio favorece nichos e bairros com mais
+    // empresas ainda não verificadas e junta bairros até chegar em `quantidade` empresas.
+    const lista = [...grupos.values()].map((x) => ({ ...x, total: [...x.bairros.values()].reduce((s, b) => s + b.pendentes, 0) }));
+    const grandes = lista.filter((x) => x.total >= Math.min(quantidade, 30));
+    const [g] = sortearPorPeso(grandes.length ? grandes : lista, (x) => x.total, aleatorio);
+    const escolhidos: { nome: string; pendentes: number }[] = [];
+    let soma = 0;
+    for (const b of sortearPorPeso([...g!.bairros.values()], (x) => x.pendentes, aleatorio)) {
+      if (soma >= quantidade || escolhidos.length >= nBairros) break;
+      escolhidos.push(b);
+      soma += b.pendentes;
+    }
     const filtros = FiltrosBusca.parse({
       uf: g!.uf, cidade: nomeBairro(g!.cidade.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase())),
       segmento: g!.segmento, bairros: escolhidos.map((b) => b.nome),

@@ -675,6 +675,20 @@ describe.skipIf(!URL)('Central de Oportunidades (integração)', () => {
     expect(r3.criada.segmento).toBe('academia');
     expect(r3.criada.bairros).toEqual(['Cruzeiro']);
 
+    // Junta bairros até chegar na quantidade (bairro grande tende a sair primeiro)
+    await sql`update busca set status = 'concluida'`;
+    await sql`insert into receita.estabelecimento (cnpj, cnpj_basico, matriz, situacao, cnae_principal, uf, municipio_codigo, municipio_nome, bairro, bairro_normalizado, referencia)
+      select '9700000000' || lpad(g::text, 4, '0'), '97000000', true, 'ATIVA', '6920601', 'DF', '9701', 'BRASILIA',
+             case when g <= 40 then 'CEILANDIA' when g <= 45 then 'GAMA' else 'VARJAO' end,
+             case when g <= 40 then 'ceilandia' when g <= 45 then 'gama' else 'varjao' end, 't'
+        from generate_series(1, 47) g`;
+    await sql`insert into neo.config (chave, valor, descricao) values ('busca_auto_quantidade', '42', 't')`;
+    const r4 = (await auto()).json();
+    expect(r4.criada.segmento).toBe('contabilidade');
+    expect(r4.criada.quantidade).toBe(42);
+    expect(r4.criada.bairros).toContain('Ceilandia');
+    expect(r4.criada.bairros.length).toBeGreaterThanOrEqual(2);
+
     await sql`delete from neo.config where chave like 'busca_auto_%'`;
     await sql`truncate receita.estabelecimento, motor.empresa_processada`;
   });
