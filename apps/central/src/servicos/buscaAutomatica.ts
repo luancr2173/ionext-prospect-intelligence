@@ -11,7 +11,8 @@ import { nomeBairro } from '../rotas/painel.ts';
  * não foram pesquisados para esse nicho (e que ainda têm empresas que o motor nunca verificou).
  *
  * Ajustes em neo.config (sem a chave, vale o padrão):
- *   busca_auto_diaria     quantas buscas automáticas por dia, no máximo (padrão 6; 0 desliga)
+ *   busca_auto_diaria     teto opcional de buscas automáticas por dia (padrão: sem teto, toda vez que "A revisar" zerar
+ *                         sai uma busca nova). Para desligar a busca automática: BUSCA_AUTOMATICA=0 no .env do motor.
  *   busca_auto_bairros    no máximo quantos bairros por busca (padrão 12): sorteia bairros até somar busca_auto_quantidade empresas
  *   busca_auto_quantidade quantas empresas por busca, no máximo (padrão 100)
  */
@@ -37,8 +38,7 @@ function sortearPorPeso<T>(lista: T[], peso: (x: T) => number, aleatorio: () => 
 }
 
 export async function buscaAutomatica(sql: Sql, aleatorio: () => number = Math.random): Promise<ResultadoBuscaAuto> {
-  const maxDia = await cfgNum(sql, 'busca_auto_diaria', 6);
-  if (maxDia <= 0) return { criada: null, motivo: 'busca automática desligada (busca_auto_diaria = 0)' };
+  const maxDia = await cfgNum(sql, 'busca_auto_diaria', 0);
   const nBairros = Math.max(1, Math.floor(await cfgNum(sql, 'busca_auto_bairros', 12)));
   const quantidade = Math.min(5000, Math.max(1, Math.floor(await cfgNum(sql, 'busca_auto_quantidade', 100))));
 
@@ -59,7 +59,7 @@ export async function buscaAutomatica(sql: Sql, aleatorio: () => number = Math.r
       select count(*)::int as n from busca
        where criado_por = ${CRIADO_POR_AUTO}
          and (criado_em at time zone 'America/Sao_Paulo')::date = (now() at time zone 'America/Sao_Paulo')::date`;
-    if (hoje!.n >= maxDia) return { criada: null, motivo: `limite de ${maxDia} buscas automáticas por dia atingido` };
+    if (maxDia > 0 && hoje!.n >= maxDia) return { criada: null, motivo: `limite de ${maxDia} buscas automáticas por dia atingido` };
 
     // Bairros × CNAE com empresas ativas que o motor nunca verificou
     const linhas = await tx<{ uf: string; cidade: string; cnae: string; chave: string; bairro: string; pendentes: number }[]>`
@@ -82,20 +82,26 @@ export async function buscaAutomatica(sql: Sql, aleatorio: () => number = Math.r
       termos.set(k, [...(termos.get(k) ?? []), ...f.bairros.map((b) => normalizarNome(b)).filter(Boolean)]);
     }
 
-    // Candidatos por nicho (uf + cidade + segmento) → bairros ainda não pesquisados
-    const grupos = new Map<string, { uf: string; cidade: string; segmento: string; bairros: Map<string, { nome: string; pendentes: number }> }>();
-    for (const l of linhas) {
-      const seg = segmentoPorCnae(l.cnae);
-      if (!seg) continue;
-      const k = `${l.uf.toUpperCase()}#${normCidade(l.cidade)}#${seg.id}`;
-      if ((termos.get(k) ?? []).some((t) => l.chave.includes(t))) continue;
-      const g = grupos.get(k) ?? { uf: l.uf.toUpperCase(), cidade: l.cidade, segmento: seg.id, bairros: new Map() };
-      const b = g.bairros.get(l.chave) ?? { nome: nomeBairro(l.bairro), pendentes: 0 };
-      b.pendentes += l.pendentes;
-      g.bairros.set(l.chave, b);
-      grupos.set(k, g);
-    }
-    if (grupos.size === 0) return { criada: null, motivo: 'todos os nichos e bairros da base já foram pesquisados' };
+    // Candidatos por nicho (uf + cidade + segmento) → bairros ainda não pesquisados. Quando todos já foram pesquisados,
+    // volta aos bairros pesquisados que ainda têm empresas nunca verificadas (a busca tem limite de quantidade).
+    const montar = (soNovos: boolean) => {
+      const grupos = new Map<string, { uf: string; cidade: string; segmento: string; bairros: Map<string, { nome: string; pendentes: number }> }>();
+      for (const l of linhas) {
+        const seg = segmentoPorCnae(l.cnae);
+        if (!seg) continue;
+        const k = `${l.uf.toUpperCase()}#${normCidade(l.cidade)}#${seg.id}`;
+        if (soNovos && (termos.get(k) ?? []).some((t) => l.chave.includes(t))) continue;
+        const g = grupos.get(k) ?? { uf: l.uf.toUpperCase(), cidade: l.cidade, segmento: seg.id, bairros: new Map() };
+        const b = g.bairros.get(l.chave) ?? { nome: nomeBairro(l.bairro), pendentes: 0 };
+        b.pendentes += l.pendentes;
+        g.bairros.set(l.chave, b);
+        grupos.set(k, g);
+      }
+      return grupos;
+    };
+    let grupos = montar(true);
+    if (grupos.size === 0) grupos = montar(false);
+    if (grupos.size === 0) return { criada: null, motivo: 'todas as empresas da base já foram verificadas' };
 
     // Busca pequena quase não traz WhatsApp (ex.: 4 empresas → 1 contato): o sorteio favorece nichos e bairros com mais
     // empresas ainda não verificadas e junta bairros até chegar em `quantidade` empresas.

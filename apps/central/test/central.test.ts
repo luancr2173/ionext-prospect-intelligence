@@ -658,19 +658,22 @@ describe.skipIf(!URL)('Central de Oportunidades (integração)', () => {
     expect(b!.status).toBe('planejada');
     expect(b!.filtros.cidade).toBe('Brasilia');
 
-    // Com busca rodando, não cria outra; depois que termina, não há bairro novo
+    // Com busca rodando, não cria outra; depois que termina, sem bairro novo volta aos pesquisados com empresas pendentes
     expect((await auto()).json().motivo).toContain('rodando');
     await sql`update busca set status = 'concluida'`;
-    expect((await auto()).json().motivo).toContain('já foram pesquisados');
+    const rr = (await auto()).json();
+    expect([...rr.criada.bairros].sort()).toEqual(['Asa Norte', 'Guara II', 'Taguatinga']);
+    await sql`update busca set status = 'concluida'`;
+    await sql`insert into motor.empresa_processada (cnpj, processado_em, resultado)
+              select cnpj, now(), '{}' from receita.estabelecimento where cnpj like '98%' on conflict do nothing`;
+    expect((await auto()).json().motivo).toContain('já foram verificadas');
 
     // Limite por dia e desligar
     await sql`insert into receita.estabelecimento (cnpj, cnpj_basico, matriz, situacao, cnae_principal, uf, municipio_codigo, municipio_nome, bairro, bairro_normalizado, referencia)
       values ('98000000000106','98000000',true,'ATIVA','9313100','DF','9701','BRASILIA','CRUZEIRO','cruzeiro','t')`;
-    await sql`insert into neo.config (chave, valor, descricao) values ('busca_auto_diaria', '1', 't')`;
+    await sql`insert into neo.config (chave, valor, descricao) values ('busca_auto_diaria', '2', 't')`;
     expect((await auto()).json().motivo).toContain('limite');
-    await sql`update neo.config set valor = '0' where chave = 'busca_auto_diaria'`;
-    expect((await auto()).json().motivo).toContain('desligada');
-    await sql`update neo.config set valor = '6' where chave = 'busca_auto_diaria'`;
+    await sql`update neo.config set valor = '0' where chave = 'busca_auto_diaria'`; // 0 = sem teto
     const r3 = (await auto()).json();
     expect(r3.criada.segmento).toBe('academia');
     expect(r3.criada.bairros).toEqual(['Cruzeiro']);
