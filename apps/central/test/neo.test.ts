@@ -580,5 +580,16 @@ describe.skipIf(!URL)('Neo (schema neo)', () => {
     await cfg('fila_auto_diaria', '3');
     await reservar();
     expect(await st(c)).toBe('aprovada_para_contato');
+
+    // quem voltou por "número sem WhatsApp" não gasta vaga do dia: entra a próxima
+    const d = await nova('Clínica Auto D', '61 99876-0106', 'autod');
+    await reservar();
+    expect(await st(d)).toBe('nova');
+    await sql`insert into neo.envio (oportunidade_id, tipo, telefone, destino, teste, status, erro)
+              values (${a}, 'primeira', '+5561998760101', '+5561998760101', false, 'cancelado', 'número sem WhatsApp')`;
+    await sql`update oportunidade set status = 'revisada', responsavel = 'neo' where id = ${a}`;
+    await reservar();
+    expect(await st(d)).toBe('aprovada_para_contato');
+    expect(await st(a)).toBe('revisada'); // e ela mesma não volta sozinha
   });
 });
