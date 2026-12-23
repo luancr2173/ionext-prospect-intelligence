@@ -4,6 +4,7 @@ import type { Sql } from '../db.ts';
 import {
   calcularValores, dadosDoContrato, gerarDocx, gerarPdf, montarContrato, resumoDoContrato, type DadosContrato, type ItemOrcamento,
 } from '../servicos/contrato.ts';
+import { PLANOS, PLANO_AGENTE, temAgenteBase, trocarPlano, type Plano } from '../servicos/planos.ts';
 
 /**
  * Orçamentos salvos (aba Precificação) e contratos.
@@ -30,6 +31,7 @@ const Condicoes = {
   prazo_entrega_dias: z.number().int().min(1).max(730).nullable().optional(),
   validade: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   fidelidade_meses: z.number().int().min(0).max(60).nullable().optional(),
+  plano: z.enum(PLANOS).nullable().optional(),
   observacoes: opcional(1000),
   contratante: Contratante.optional(),
 };
@@ -38,7 +40,7 @@ const colunas = (sql: Sql) => sql`o.id, o.numero, o.empresa_id, o.oportunidade_i
   o.valor_unico::float as valor_unico, o.valor_mensal::float as valor_mensal, o.valor_anual::float as valor_anual,
   o.desconto_unico::float as desconto_unico, o.desconto_mensal::float as desconto_mensal,
   o.forma_pagamento, o.condicao_pagamento, o.vencimento_mensal, o.prazo_entrega_dias, o.validade::text as validade,
-  o.fidelidade_meses, o.contratante, o.observacoes, o.aprovado_em, o.recusado_em, o.motivo_recusa, o.criado_em, o.atualizado_em,
+  o.fidelidade_meses, o.plano, o.contratante, o.observacoes, o.aprovado_em, o.recusado_em, o.motivo_recusa, o.criado_em, o.atualizado_em,
   e.nome_fantasia, e.razao_social as empresa_razao_social, e.cnpj as empresa_cnpj,
   (select json_build_object('id', c.id, 'numero', c.numero, 'versao', c.versao, 'gerado_em', c.gerado_em)
      from contrato c where c.orcamento_id = o.id) as contrato`;
@@ -126,14 +128,16 @@ export function rotasOrcamentos(app: FastifyInstance, sql: Sql) {
         cobranca: i.cobranca, unidade: i.unidade ?? (s?.unidade as string) ?? null, preco: i.preco, qtd: i.qtd };
     });
     const v = calcularValores(itens, p.desconto);
+    const plano = p.plano && temAgenteBase(itens) ? p.plano : null; // plano só existe com o agente
+    const fidelidade = p.fidelidade_meses ?? (plano ? PLANO_AGENTE[plano].fidelidade_meses : null);
     const [o] = await sql`
       insert into orcamento (empresa_id, oportunidade_id, itens, desconto, valor_unico, valor_mensal, valor_anual, desconto_unico,
                              desconto_mensal, forma_pagamento, condicao_pagamento, vencimento_mensal, prazo_entrega_dias, validade,
-                             fidelidade_meses, observacoes, contratante)
+                             fidelidade_meses, plano, observacoes, contratante)
       values (${empresaId}, ${p.oportunidade_id ?? null}, ${sql.json(itens as never)}, ${sql.json(p.desconto)}, ${v.valor_unico},
               ${v.valor_mensal}, ${v.valor_anual}, ${v.desconto_unico}, ${v.desconto_mensal}, ${p.forma_pagamento ?? null},
               ${p.condicao_pagamento ?? null}, ${p.vencimento_mensal ?? null}, ${p.prazo_entrega_dias ?? null},
-              ${p.validade ?? sql`(now() at time zone 'America/Sao_Paulo')::date + 15`}, ${p.fidelidade_meses ?? null},
+              ${p.validade ?? sql`(now() at time zone 'America/Sao_Paulo')::date + 15`}, ${fidelidade}, ${plano},
               ${p.observacoes ?? null}, ${sql.json((p.contratante ?? {}) as never)})
       returning id`;
     const [criado] = await sql`select ${colunas(sql)} from orcamento o join empresa e on e.id = o.empresa_id where o.id = ${o!.id}`;
@@ -147,6 +151,24 @@ export function rotasOrcamentos(app: FastifyInstance, sql: Sql) {
     const campos = Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as Record<string, unknown>;
     if (campos.contratante) campos.contratante = sql.json(campos.contratante as never);
     if (Object.keys(campos).length === 0) return reply.code(400).send({ erro: 'nada para atualizar' });
+    if ('plano' in campos) {
+      const [atual] = await sql`select status, plano, itens, desconto from orcamento where id = ${id}`;
+      if (!atual) return reply.code(404).send({ erro: 'orçamento não encontrado' });
+      const novo = campos.plano as Plano | null;
+      if (novo === atual.plano) delete campos.plano;
+      else {
+        if (atual.status !== 'pendente') return reply.code(409).send({ erro: 'Para trocar o plano, volte o orçamento para pendente.' });
+        if (!novo) return reply.code(400).send({ erro: 'escolha um plano' });
+        if (!temAgenteBase(atual.itens as ItemOrcamento[])) return reply.code(400).send({ erro: 'este orçamento não tem o agente de IA' });
+        const itens = trocarPlano(atual.itens as ItemOrcamento[], atual.plano as Plano | null, novo);
+        Object.assign(campos, calcularValores(itens, atual.desconto), { itens: sql.json(itens as never) });
+        campos.fidelidade_meses ??= PLANO_AGENTE[novo].fidelidade_meses;
+      }
+      if (Object.keys(campos).length === 0) {
+        const [r] = await sql`select ${colunas(sql)} from orcamento o join empresa e on e.id = o.empresa_id where o.id = ${id}`;
+        return { ...r, faltando: (await dadosDoContrato(sql, id))?.faltando ?? [] };
+      }
+    }
     const [o] = await sql`update orcamento set ${sql(campos as never)}, atualizado_em = now() where id = ${id} returning id`;
     if (!o) return reply.code(404).send({ erro: 'orçamento não encontrado' });
     const [r] = await sql`select ${colunas(sql)} from orcamento o join empresa e on e.id = o.empresa_id where o.id = ${id}`;

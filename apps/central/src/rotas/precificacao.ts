@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Sql } from '../db.ts';
+import { PLANOS, PLANO_AGENTE } from '../servicos/planos.ts';
 
 /** Os 5 produtos do site da IONEXT, na mesma ordem, + avulsos criados no painel. */
 const CATEGORIAS = ['atendimento', 'agendamento', 'acompanhamento', 'dashboards', 'sites', 'avulso'] as const;
@@ -16,6 +17,9 @@ const colunas = (sql: Sql) => sql`id, chave, nome, categoria, cobranca, unidade,
  * de oportunidades em andamento para levar um orçamento para a proposta.
  */
 export function rotasPrecificacao(app: FastifyInstance, sql: Sql) {
+  /** Planos do agente de IA: fator sobre o preço do catálogo e fidelidade. */
+  app.get('/planos-agente', async () => PLANOS.map((slug) => ({ slug, ...PLANO_AGENTE[slug] })));
+
   app.get('/servicos', async (req) => {
     const q = z.object({ todos: z.coerce.boolean().default(false) }).parse(req.query);
     return sql`select ${colunas(sql)} from servico ${q.todos ? sql`` : sql`where ativo`} order by ordem, nome`;

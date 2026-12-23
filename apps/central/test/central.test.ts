@@ -971,6 +971,57 @@ describe.skipIf(!URL)('Central de Oportunidades (integração)', () => {
     await sql`update ionext_dados set razao_social = null, cnpj = null where id = 1`;
   });
 
+  it('plano do agente: preço, fidelidade e contrato seguem o plano', async () => {
+    await ingest([candidata()]);
+    const [op] = await sql`select id from oportunidade`;
+    const s = Object.fromEntries((await sql`select id, chave, nome from servico where chave in ('agente_ia_simples', 'func_agendamento', 'manutencao_site')`).map((x) => [x.chave, x]));
+    const req = (method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, payload?: unknown) =>
+      app.inject({ method, url, headers: AUTH, ...(payload ? { payload: payload as Record<string, unknown> } : {}) });
+    const item = (chave: string, preco: number) => ({ servico_id: s[chave]!.id, nome: s[chave]!.nome, cobranca: 'mensal', unidade: 'mes', preco, qtd: 1 });
+    expect((await req('GET', '/v1/planos-agente')).json().map((p: { slug: string }) => p.slug)).toEqual(['mensal', 'semestral', 'anual']);
+
+    // mensal grava fidelidade 0: o padrão de 6 meses do gatilho não pode entrar
+    const criado = await req('POST', '/v1/orcamentos', { oportunidade_id: op!.id, plano: 'mensal',
+      itens: [item('agente_ia_simples', 460), item('func_agendamento', 230), item('manutencao_site', 175.9)] });
+    expect(criado.statusCode).toBe(201);
+    const id = criado.json().id;
+    expect(criado.json()).toMatchObject({ plano: 'mensal', fidelidade_meses: 0, valor_mensal: 865.9 });
+
+    // troca de plano: só o agente e as funções mudam de preço
+    const anual = (await req('PATCH', `/v1/orcamentos/${id}`, { plano: 'anual' })).json();
+    expect(anual).toMatchObject({ plano: 'anual', fidelidade_meses: 12, valor_mensal: 715.9 });
+    expect(anual.itens.map((i: { preco: number }) => i.preco)).toEqual([360, 180, 175.9]);
+    expect((await req('PATCH', `/v1/orcamentos/${id}`, { plano: 'semestral' })).json()).toMatchObject({ fidelidade_meses: 6, valor_mensal: 775.9 });
+    expect((await req('PATCH', `/v1/orcamentos/${id}`, { plano: 'semestral' })).json()).toMatchObject({ valor_mensal: 775.9 }); // repetir não muda nada
+
+    await req('PUT', '/v1/ionext-dados', { razao_social: 'IONEXT Teste', cnpj: '11222333000181', endereco: 'SCS 2', cidade: 'Brasília', uf: 'DF', representante_nome: 'Luan' });
+    await req('PATCH', `/v1/orcamentos/${id}`, { forma_pagamento: 'PIX', vencimento_mensal: 10,
+      contratante: { documento: '12.345.678/0001-95', endereco: 'SCLN 405', representante_nome: 'Maria' } });
+    const ap = (await req('POST', `/v1/orcamentos/${id}/status`, { status: 'aprovado' })).json();
+    expect(ap.dados_usados).toMatchObject({ plano: 'Semestral, com o primeiro mês gratuito', fidelidade: '6 meses' });
+    expect((await req('PATCH', `/v1/orcamentos/${id}`, { plano: 'mensal' })).statusCode).toBe(409); // aprovado não troca
+
+    const { montarContrato } = await import('../src/servicos/contrato.ts');
+    const [c] = await sql`select dados from contrato where orcamento_id = ${id}`;
+    const texto = (dados: unknown) => montarContrato(dados as never).blocos.map((b) => ('texto' in b ? b.texto : '')).join(' ');
+    const semestral = texto(c!.dados);
+    expect(semestral).toMatch(/plano semestral.*sem custo, multa.*prazo mínimo de 6 \(seis\) meses, contado do vencimento da primeira mensalidade/);
+    expect(semestral).toContain('no primeiro vencimento após o fim do mês gratuito');
+    const orc = (c!.dados as { orcamento: object }).orcamento;
+    const mensal = texto({ ...(c!.dados as object), orcamento: { ...orc, plano: 'mensal', fidelidade_meses: 0 } });
+    expect(mensal).toContain('sem prazo mínimo');
+    expect(mensal).not.toContain('multa de 20%');
+    // contrato antigo (sem plano) continua com o texto de antes
+    const antigo = texto({ ...(c!.dados as object), orcamento: { ...orc, plano: undefined } });
+    expect(antigo).not.toContain('gratuito');
+    expect(antigo).toContain('no mês seguinte ao início do serviço');
+
+    // sem agente não há plano; agente sem plano mantém o padrão de 6 meses
+    expect((await req('POST', '/v1/orcamentos', { oportunidade_id: op!.id, plano: 'anual', itens: [item('manutencao_site', 175.9)] })).json()).toMatchObject({ plano: null, fidelidade_meses: null });
+    expect((await req('POST', '/v1/orcamentos', { oportunidade_id: op!.id, itens: [item('agente_ia_simples', 400)] })).json()).toMatchObject({ plano: null, fidelidade_meses: 6 });
+    await sql`update ionext_dados set razao_social = null, cnpj = null where id = 1`;
+  });
+
   it('valor por extenso', async () => {
     const { porExtenso, numeroPorExtenso } = await import('../src/servicos/contrato.ts');
     expect(porExtenso(4500)).toBe('quatro mil e quinhentos reais');

@@ -1472,9 +1472,9 @@ const CHAVE_ORCAMENTO = 'ionext.orcamento';
 function lerOrcamento() {
   try {
     const o = JSON.parse(localStorage.getItem(CHAVE_ORCAMENTO) || 'null');
-    if (o && Array.isArray(o.itens)) return { itens: o.itens, desconto: { tipo: 'pct', valor: 0, mensal: false, ...(o.desconto || {}) } };
+    if (o && Array.isArray(o.itens)) return { itens: o.itens, desconto: { tipo: 'pct', valor: 0, mensal: false, ...(o.desconto || {}) }, plano: o.plano || 'semestral' };
   } catch { /* navegador sem storage: segue só na memória */ }
-  return { itens: [], desconto: { tipo: 'pct', valor: 0, mensal: false } };
+  return { itens: [], desconto: { tipo: 'pct', valor: 0, mensal: false }, plano: 'semestral' };
 }
 function salvarOrcamento(o) { try { localStorage.setItem(CHAVE_ORCAMENTO, JSON.stringify(o)); } catch { /* idem */ } }
 
@@ -1507,6 +1507,7 @@ function textoOrcamento(o, c) {
     c.unico ? `Total da implantação: ${moeda(c.totalUnico)}` : null,
     c.mensal ? `Mensalidade: ${moeda(c.totalMensal)}/mês${c.descMensal ? ` (com desconto de ${moeda(c.descMensal)})` : ''}` : null,
     c.anual ? `Anual: ${moeda(c.anual)}/ano` : null,
+    c.plano ? `Plano ${c.plano.nome.toLowerCase()}: primeiro mês grátis. Depois, ${c.plano.fidelidade_meses ? `fidelidade de ${c.plano.fidelidade_meses} meses` : 'sem fidelidade'}.` : null,
   ].filter((x) => x != null).join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
@@ -1531,7 +1532,7 @@ function usarNaProposta(o, c, opcoes = {}) {
       h('input', { type: 'radio', name: 'prop-valor', value: String(v), checked: marcado }), rotulo);
     const mover = h('input', { type: 'checkbox', id: 'prop-mover', checked: true });
     const salvarOrc = h('input', { type: 'checkbox', id: 'prop-orc', checked: true });
-    const corpoOrc = (opId) => ({ oportunidade_id: opId, desconto: { tipo: o.desconto.tipo || 'pct', valor: Number(o.desconto.valor) || 0, mensal: !!o.desconto.mensal },
+    const corpoOrc = (opId) => ({ oportunidade_id: opId, ...(c.plano ? { plano: c.plano.slug, fidelidade_meses: c.plano.fidelidade_meses } : {}), desconto: { tipo: o.desconto.tipo || 'pct', valor: Number(o.desconto.valor) || 0, mensal: !!o.desconto.mensal },
       itens: o.itens.filter((i) => Number(i.qtd) > 0).map((i) => ({ servico_id: i.servico_id || null, nome: i.nome, cobranca: i.cobranca, unidade: i.unidade || null, preco: Number(i.preco) || 0, qtd: Math.max(1, Math.floor(Number(i.qtd))) })) });
     const erro = h('div', { class: 'erro', role: 'alert' });
     let escolhida = null;
@@ -1645,8 +1646,8 @@ function editarDadosIonext() {
 /** Ficha do orçamento salvo: condições, dados do cliente, aprovar/recusar e contrato. */
 function abrirOrcamento(id) {
   return new Promise(async (resolver) => {
-    let o;
-    try { o = await api('GET', `/v1/orcamentos/${id}`); } catch (e) { aviso(e.message); resolver(false); return; }
+    let o; let planos = [];
+    try { [o, planos] = await Promise.all([api('GET', `/v1/orcamentos/${id}`), api('GET', '/v1/planos-agente')]); } catch (e) { aviso(e.message); resolver(false); return; }
     let mudou = false;
     const ct = o.contratante || {};
     const endCadastro = o.empresa_endereco ? [o.empresa_endereco, o.empresa_bairro].filter(Boolean).join(', ') : '';
@@ -1662,6 +1663,17 @@ function abrirOrcamento(id) {
     };
     if (!o.valor_unico) { cond.condicao_pagamento.el.hidden = true; cond.prazo_entrega_dias.el.hidden = true; }
     if (!o.valor_mensal) cond.vencimento_mensal.el.hidden = true;
+    // plano do agente: trocar recalcula a mensalidade (no servidor) e ajusta a fidelidade
+    const selPlano = h('select', { id: 'orc-plano' }, !o.plano && h('option', { value: '' }, 'Não informado'),
+      planos.map((p) => h('option', { value: p.slug }, p.nome)));
+    selPlano.value = o.plano || '';
+    const campoPlano = h('div', { class: 'campo', 'data-campo': 'orc-plano', hidden: !(o.itens || []).some((i) => i.chave === 'agente_ia_simples') },
+      h('label', { for: 'orc-plano' }, 'Plano do agente'), selPlano,
+      h('small', { class: 'ajuda' }, 'Ao salvar, a mensalidade é recalculada.'));
+    selPlano.addEventListener('change', () => {
+      const p = planos.find((x) => x.slug === selPlano.value);
+      if (p) cond.fidelidade_meses.inp.value = String(p.fidelidade_meses);
+    });
     const cli = {
       razao_social: campoForm('cli-razao', 'Razão social (ou nome completo)', ct.razao_social, { largo: true, ...ph(o.empresa_razao_social) }),
       documento: campoForm('cli-doc', 'CNPJ ou CPF', ct.documento, ph(o.empresa_cnpj && cnpjFmt(o.empresa_cnpj))),
@@ -1724,6 +1736,7 @@ function abrirOrcamento(id) {
       const num = (c) => (c.inp.value === '' ? null : Number(c.inp.value));
       const txt = (c) => c.inp.value.trim() || null;
       return {
+        ...(selPlano.value ? { plano: selPlano.value } : {}),
         forma_pagamento: txt(cond.forma_pagamento), condicao_pagamento: txt(cond.condicao_pagamento),
         vencimento_mensal: num(cond.vencimento_mensal), prazo_entrega_dias: num(cond.prazo_entrega_dias),
         validade: cond.validade.inp.value || null, fidelidade_meses: num(cond.fidelidade_meses), observacoes: txt(cond.observacoes),
@@ -1732,7 +1745,7 @@ function abrirOrcamento(id) {
     };
     const salvar = async () => {
       const r = await api('PATCH', `/v1/orcamentos/${id}`, lerForm());
-      o = { ...o, ...r }; mudou = true;
+      o = { ...o, ...r }; mudou = true; desenharItens();
       return r;
     };
     const status = async (novo) => {
@@ -1769,6 +1782,7 @@ function abrirOrcamento(id) {
       marcarFalta(o.faltando);
       mostrarContrato(resultado);
       linhaMotivo.hidden = o.status !== 'pendente';
+      selPlano.disabled = o.status !== 'pendente';
       acoes.replaceChildren(...[
         h('button', { class: 'botao pequeno', type: 'button', onclick: () => fechar() }, 'Fechar'),
         h('button', { class: 'botao pequeno', type: 'button', onclick: async () => {
@@ -1780,15 +1794,17 @@ function abrirOrcamento(id) {
         o.status === 'aprovado' && h('button', { class: 'botao pequeno azul', type: 'button', onclick: gerar }, o.contrato ? 'Gerar de novo com os dados atuais' : 'Gerar contrato')].filter(Boolean));
     }
 
-    const itens = h('ul', { class: 'orc-resumo-itens' }, (o.itens || []).map((i) =>
+    const itens = h('ul', { class: 'orc-resumo-itens' });
+    const desenharItens = () => itens.replaceChildren(...(o.itens || []).map((i) =>
       h('li', {}, h('span', {}, `${i.nome}${Number(i.qtd) !== 1 ? ` (${i.qtd}x)` : ''}`),
         h('span', { class: 'num' }, `${moeda(i.preco * i.qtd)}${i.cobranca === 'mensal' ? '/mês' : i.cobranca === 'anual' ? '/ano' : ''}`))));
+    desenharItens();
     const dlg = h('dialog', { class: 'dialogo dialogo-orc', 'aria-label': `Orçamento ${o.numero}` },
       h('form', { method: 'dialog', novalidate: true, onsubmit: (ev) => ev.preventDefault() },
         topo, itens,
         (o.desconto_unico || o.desconto_mensal) ? h('p', { class: 'ajuda' }, `Desconto: ${[o.desconto_unico ? `${moeda(o.desconto_unico)} na implantação` : null, o.desconto_mensal ? `${moeda(o.desconto_mensal)}/mês` : null].filter(Boolean).join(' e ')}`) : null,
         caixaContrato, caixaFalta,
-        h('fieldset', { class: 'grupo-campos' }, h('legend', {}, 'Condições'), h('div', { class: 'grade-campos' }, Object.values(cond).map((c) => c.el))),
+        h('fieldset', { class: 'grupo-campos' }, h('legend', {}, 'Condições'), h('div', { class: 'grade-campos' }, campoPlano, Object.values(cond).map((c) => c.el))),
         h('fieldset', { class: 'grupo-campos' }, h('legend', {}, 'Cliente (contratante)'),
           h('p', { class: 'ajuda' }, 'Em branco = usa o cadastro da empresa (mostrado em cinza). Preencha só o que faltar ou estiver diferente.'),
           h('div', { class: 'grade-campos' }, Object.values(cli).map((c) => c.el))),
@@ -1833,16 +1849,29 @@ function cartaoOrcamentosSalvos() {
 
 async function telaPrecificacao() {
   const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
-  const servicos = await api('GET', '/v1/servicos');
+  const [servicos, planos] = await Promise.all([api('GET', '/v1/servicos'), api('GET', '/v1/planos-agente')]);
   atualizarMotor();
   const o = lerOrcamento();
   // preço do catálogo mudou? o item já no orçamento mantém o que foi combinado (pode editar na linha)
   const mudou = () => { salvarOrcamento(o); desenharOrcamento(); };
 
+  // ---- plano do agente (o preço do catálogo é o do semestral)
+  const planoAtual = () => planos.find((p) => p.slug === o.plano) || planos.find((p) => p.slug === 'semestral');
+  const chaveDo = (i) => (servicos.find((s) => s.id === i.servico_id) || {}).chave || '';
+  const doAgente = (chave) => chave === 'agente_ia_simples' || chave.startsWith('func_');
+  const temAgente = () => o.itens.some((i) => chaveDo(i) === 'agente_ia_simples');
+  const calcular = () => ({ ...calcularOrcamento(o), plano: temAgente() ? planoAtual() : null });
+  const escolherPlano = (p) => {
+    const razao = p.fator / planoAtual().fator;
+    o.itens.forEach((i) => { if (doAgente(chaveDo(i))) i.preco = Math.round(i.preco * razao * 100) / 100; });
+    o.plano = p.slug; mudou();
+  };
+
   const adicionar = (s) => {
     const ja = o.itens.find((i) => i.servico_id === s.id);
     if (ja) ja.qtd = Number(ja.qtd) + 1;
-    else o.itens.push({ servico_id: s.id, nome: s.nome, cobranca: s.cobranca, unidade: s.unidade, preco: s.preco, qtd: 1 });
+    else o.itens.push({ servico_id: s.id, nome: s.nome, cobranca: s.cobranca, unidade: s.unidade,
+      preco: doAgente(s.chave || '') ? Math.round(s.preco * planoAtual().fator * 100) / 100 : s.preco, qtd: 1 });
     mudou();
     aviso(`${s.nome} no orçamento`);
   };
@@ -1850,7 +1879,7 @@ async function telaPrecificacao() {
   // ---- catálogo
   const faixa = (s) => s.faixa_min != null && s.faixa_max != null
     ? `Mercado: ${moeda(s.faixa_min)} a ${moeda(s.faixa_max)}${UNIDADE_SERVICO[s.unidade]}`
-    : (s.chave || '').startsWith('func_') ? 'Função adicional: soma à mensalidade do agente simples' : 'Sem pesquisa de mercado (criado por você)';
+    : (s.chave || '').startsWith('func_') ? 'Função adicional: soma à mensalidade do agente (preço do plano semestral)' : 'Sem pesquisa de mercado (criado por você)';
   const posicao = (s) => {
     if (s.faixa_min == null || s.faixa_max == null || s.faixa_max <= s.faixa_min) return null;
     const p = Math.max(0, Math.min(100, ((s.preco - s.faixa_min) / (s.faixa_max - s.faixa_min)) * 100));
@@ -1960,15 +1989,15 @@ async function telaPrecificacao() {
 
   const acoesOrc = h('div', { class: 'acoes acoes-orcamento' },
     h('button', { type: 'button', class: 'botao pequeno azul', 'data-precisa': '1', onclick: async () => {
-      const op = await usarNaProposta(o, calcularOrcamento(o));
+      const op = await usarNaProposta(o, calcular());
       if (op) { aviso(`Proposta gravada em ${op.nome_fantasia}`); salvos.recarregar(); }
     } }, 'Usar numa proposta'),
     h('button', { type: 'button', class: 'botao pequeno', 'data-precisa': '1', onclick: async () => {
-      const op = await usarNaProposta(o, calcularOrcamento(o), { soOrcamento: true });
+      const op = await usarNaProposta(o, calcular(), { soOrcamento: true });
       if (op) { aviso(`Orçamento salvo para ${op.nome_fantasia}`); salvos.recarregar(); }
     } }, 'Salvar orçamento'),
     h('button', { type: 'button', class: 'botao pequeno', 'data-precisa': '1', onclick: async () => {
-      const texto = textoOrcamento(o, calcularOrcamento(o));
+      const texto = textoOrcamento(o, calcular());
       try { await navigator.clipboard.writeText(texto); aviso('Resumo copiado — é só colar no WhatsApp ou e-mail'); }
       catch {
         const ta = h('textarea', { style: { position: 'fixed', opacity: '0' } }, texto); document.body.append(ta); ta.select();
@@ -1979,6 +2008,15 @@ async function telaPrecificacao() {
       if (!o.itens.length) return;
       o.itens = []; o.desconto = { tipo: o.desconto.tipo, valor: 0, mensal: o.desconto.mensal }; descValor.value = ''; mudou();
     } }, 'Limpar'));
+
+  const blocoPlano = () => {
+    if (!temAgente()) return null;
+    const p = planoAtual();
+    return h('div', { class: 'desconto' }, h('span', { class: 'rotulo-campo' }, 'Plano do agente'),
+      h('div', { class: 'alternar', role: 'group', 'aria-label': 'Plano do agente' }, planos.map((x) => h('button', {
+        type: 'button', class: `alternar-op${x === p ? ' ativa' : ''}`, 'aria-pressed': String(x === p), onclick: () => { if (x !== p) escolherPlano(x); } }, x.nome))),
+      h('small', { class: 'ajuda' }, `Primeiro mês grátis. Depois, ${p.fidelidade_meses ? `fidelidade de ${p.fidelidade_meses} meses` : 'sem fidelidade'}.`));
+  };
 
   function desenharOrcamento() {
     const itens = o.itens.map((i, idx) => {
@@ -2004,7 +2042,7 @@ async function telaPrecificacao() {
         o.itens.length ? h('span', { class: 'contador' }, o.itens.length) : null),
       o.itens.length ? h('div', { class: 'orc-itens' }, itens)
         : h('div', { class: 'hoje-vazio' }, 'Clique em + nos produtos para montar o orçamento.'),
-      blocoDesconto, totais, acoesOrc);
+      ...[blocoPlano(), blocoDesconto, totais, acoesOrc].filter(Boolean));
     desenharTotais();
   }
   const salvos = cartaoOrcamentosSalvos();

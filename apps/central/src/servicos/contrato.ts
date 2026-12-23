@@ -16,6 +16,7 @@ import {
   TableRow, TextRun, WidthType,
 } from 'docx';
 import type { Sql } from '../db.ts';
+import { PLANO_AGENTE, type Plano } from './planos.ts';
 
 const require = createRequire(import.meta.url);
 
@@ -43,6 +44,7 @@ export interface DadosContrato {
     valor_unico: number; desconto_unico: number; valor_mensal: number; desconto_mensal: number; valor_anual: number;
     forma_pagamento: string | null; condicao_pagamento: string | null; vencimento_mensal: number | null;
     prazo_entrega_dias: number | null; validade: string | null; fidelidade_meses: number | null;
+    plano?: Plano | null; // ausente nos contratos gerados antes dos planos
     observacoes: string | null; aprovado_em: string | null; criado_em: string;
   };
   porte_contratante: string | null;
@@ -208,7 +210,7 @@ export async function dadosDoContrato(sql: Sql, orcamentoId: string) {
       numero: o.numero, itens, valor_unico: o.valor_unico, desconto_unico: o.desconto_unico, valor_mensal: o.valor_mensal,
       desconto_mensal: o.desconto_mensal, valor_anual: o.valor_anual, forma_pagamento: limpo(o.forma_pagamento),
       condicao_pagamento: limpo(o.condicao_pagamento), vencimento_mensal: o.vencimento_mensal, prazo_entrega_dias: o.prazo_entrega_dias,
-      validade: o.validade, fidelidade_meses: o.fidelidade_meses, observacoes: limpo(o.observacoes),
+      validade: o.validade, fidelidade_meses: o.fidelidade_meses, plano: o.plano ?? null, observacoes: limpo(o.observacoes),
       aprovado_em: o.aprovado_em ? new Date(o.aprovado_em).toISOString() : null, criado_em: new Date(o.criado_em).toISOString(),
     },
     porte_contratante: limpo(o.e_porte),
@@ -297,7 +299,13 @@ export function montarContrato(d: DadosContrato): ModeloContrato {
   } else {
     par('Os serviços serão prestados a partir da assinatura deste contrato, conforme o escopo da Cláusula 2ª.');
   }
-  if (recorrentes.length) {
+  if (recorrentes.length && o.plano) {
+    const fid = o.fidelidade_meses ?? 0;
+    par(`O agente de IA foi contratado no plano ${PLANO_AGENTE[o.plano].nome.toLowerCase()}. O primeiro mês de uso, contado da ativação do agente, é gratuito. Até o fim desse mês, a CONTRATANTE pode encerrar os serviços recorrentes por aviso escrito, sem custo, multa ou antecedência mínima.`);
+    par(fid > 0
+      ? `Se a CONTRATANTE continuar depois do mês gratuito, passa a valer o prazo mínimo de ${fid} (${numeroPorExtenso(fid)}) meses, contado do vencimento da primeira mensalidade. Depois dele, os serviços recorrentes seguem por prazo indeterminado.`
+      : 'Se a CONTRATANTE continuar depois do mês gratuito, os serviços recorrentes seguem por prazo indeterminado, sem prazo mínimo.');
+  } else if (recorrentes.length) {
     const fid = o.fidelidade_meses && o.fidelidade_meses > 0;
     par(`Os serviços de cobrança recorrente começam a contar a partir da entrega da implantação (ou da assinatura, se não houver implantação) e vigoram por prazo ${fid ? `mínimo de ${o.fidelidade_meses} (${numeroPorExtenso(o.fidelidade_meses!)}) meses, renovando-se depois automaticamente por prazo indeterminado` : 'indeterminado'}, podendo ser encerrados por qualquer das PARTES na forma da Cláusula de Rescisão.`);
   }
@@ -307,7 +315,7 @@ export function montarContrato(d: DadosContrato): ModeloContrato {
     par(`Pelos serviços de implantação, a CONTRATANTE pagará o valor total de ${brlExtenso(liquidoUnico)}${o.desconto_unico > 0 ? `, já com desconto de ${brl(o.desconto_unico)} sobre o valor de ${brl(o.valor_unico)}` : ''}, da seguinte forma: ${o.condicao_pagamento}.`);
   }
   if (o.valor_mensal > 0) {
-    par(`Pelos serviços mensais, a CONTRATANTE pagará ${brlExtenso(liquidoMensal)} por mês${o.desconto_mensal > 0 ? `, já com desconto de ${brl(o.desconto_mensal)} sobre ${brl(o.valor_mensal)}` : ''}, com vencimento todo dia ${o.vencimento_mensal} de cada mês, sendo a primeira mensalidade devida no mês seguinte ao início do serviço.`);
+    par(`Pelos serviços mensais, a CONTRATANTE pagará ${brlExtenso(liquidoMensal)} por mês${o.desconto_mensal > 0 ? `, já com desconto de ${brl(o.desconto_mensal)} sobre ${brl(o.valor_mensal)}` : ''}, com vencimento todo dia ${o.vencimento_mensal} de cada mês, sendo a primeira mensalidade devida ${o.plano ? 'no primeiro vencimento após o fim do mês gratuito' : 'no mês seguinte ao início do serviço'}.`);
   }
   if (o.valor_anual > 0) par(`Pelos serviços de cobrança anual, a CONTRATANTE pagará ${brlExtenso(o.valor_anual)} por ano, no início de cada período de 12 (doze) meses.`);
   par(`Os pagamentos serão feitos por ${o.forma_pagamento}, nos dados informados pela CONTRATADA. A CONTRATADA emitirá o documento fiscal correspondente.`);
@@ -355,7 +363,7 @@ export function montarContrato(d: DadosContrato): ModeloContrato {
   par('Ajustes dentro do escopo e das rodadas previstas no cronograma não são considerados alteração de escopo.');
 
   clausula('DA RESCISÃO E DAS PENALIDADES');
-  par('Qualquer das PARTES pode encerrar este contrato sem justa causa, mediante aviso por escrito com 30 (trinta) dias de antecedência.');
+  par('Qualquer das PARTES pode encerrar este contrato sem justa causa, mediante aviso por escrito com 30 (trinta) dias de antecedência' + (o.plano ? ', salvo durante o mês gratuito, em que não há antecedência mínima.' : '.'));
   if (unicos.length) par('Se a CONTRATANTE desistir da implantação antes da entrega, pagará pelas etapas já executadas, proporcionalmente ao trabalho realizado, mais multa de 10% (dez por cento) sobre o saldo da implantação que ainda não tiver sido pago. Se a desistência for da CONTRATADA, ela devolverá os valores recebidos por etapas ainda não executadas, mais multa de 10% (dez por cento) sobre esses valores.');
   if (o.fidelidade_meses && o.fidelidade_meses > 0) par(`O encerramento dos serviços recorrentes pela CONTRATANTE antes do prazo mínimo de ${o.fidelidade_meses} meses, sem justa causa, sujeita-a à multa de 20% (vinte por cento) sobre as mensalidades que faltarem para completar esse prazo.`);
   par('O contrato pode ser rescindido de imediato, por notificação escrita, se a outra parte descumprir obrigação contratual e não corrigir a falha em até 10 (dez) dias do aviso, ou em caso de falência ou recuperação judicial da outra parte, sem prejuízo da cobrança de perdas e danos comprovados.');
@@ -389,6 +397,8 @@ export function resumoDoContrato(d: DadosContrato) {
   if (!d.contratado.representante_cpf) pontos.push('Falta o CPF do representante da IONEXT: o contrato saiu sem ele.');
   if (!d.contratante.cep) pontos.push('O endereço do cliente está sem CEP.');
   if (!d.contratante.email) pontos.push('O cliente está sem e-mail no contrato; as comunicações dependerão do WhatsApp.');
+  if (o.plano && (o.fidelidade_meses ?? 0) !== PLANO_AGENTE[o.plano].fidelidade_meses) pontos.push(`A fidelidade (${o.fidelidade_meses ?? 0} meses) é diferente da do plano ${PLANO_AGENTE[o.plano].nome.toLowerCase()} (${PLANO_AGENTE[o.plano].fidelidade_meses} meses). Confirme se foi combinado assim.`);
+  if (o.plano && /gr[aá]tis|gratuito/i.test(o.observacoes ?? '')) pontos.push('As observações falam do mês gratuito, que já está na cláusula do plano: confira se as duas dizem a mesma coisa.');
   if (o.validade && o.aprovado_em && o.aprovado_em.slice(0, 10) > o.validade) pontos.push(`O orçamento foi aprovado depois da validade (${dataCurta(o.validade)}). Confirme se os preços continuam valendo.`);
   if (d.contratante.tipo_documento === 'CPF' || /mei|micro/i.test(d.porte_contratante ?? '')) pontos.push('O cliente é pessoa física ou microempresa: pode haver relação de consumo (CDC). Nesse caso, o foro do domicílio do cliente prevalece e cláusulas de multa e limitação de responsabilidade são avaliadas com mais rigor.');
   pontos.push('Prazos e percentuais padrão usados (confira se valem para este cliente): 5 dias úteis para aceite e para pedidos de ajuste, 2 rodadas de ajustes, aviso prévio de 30 dias, multa de 10% na desistência da implantação, multa de 20% na quebra de fidelidade (se houver), limitação de responsabilidade ao valor de 12 meses, reajuste anual pelo IPCA.');
@@ -405,6 +415,7 @@ export function resumoDoContrato(d: DadosContrato) {
       anual: o.valor_anual ? `${brl(o.valor_anual)}/ano` : null,
       forma_pagamento: o.forma_pagamento,
       prazo_entrega: o.prazo_entrega_dias ? `${o.prazo_entrega_dias} dias corridos` : null,
+      ...(o.plano ? { plano: `${PLANO_AGENTE[o.plano].nome}, com o primeiro mês gratuito` } : {}),
       fidelidade: o.fidelidade_meses ? `${o.fidelidade_meses} meses` : 'sem fidelidade',
       foro: `${d.foro.cidade}/${d.foro.uf}`,
     },
