@@ -622,6 +622,48 @@ describe.skipIf(!URL)('Central de Oportunidades (integração)', () => {
     await sql`delete from receita.estabelecimento where cnpj like '99000000%'`;
   });
 
+  it('nova busca sem bairro: sorteia um da cidade ainda não pesquisado para o segmento', async () => {
+    await sql`truncate receita.estabelecimento, motor.empresa_processada`;
+    await sql`insert into receita.estabelecimento (cnpj, cnpj_basico, matriz, situacao, cnae_principal, uf, municipio_codigo, municipio_nome, bairro, bairro_normalizado, referencia)
+      values ('96000000000101','96000000',true,'ATIVA','8630504','DF','9701','BRASILIA','GUARA II','guara ii','t'),
+             ('96000000000102','96000000',true,'ATIVA','8630504','DF','9701','BRASILIA','ASA NORTE','asa norte','t'),
+             ('96000000000103','96000000',true,'ATIVA','8630504','DF','9701','BRASILIA','TAGUATINGA NORTE','taguatinga norte','t'),
+             ('96000000000104','96000000',true,'ATIVA','8630504','DF','9701','BRASILIA','LAGO SUL','lago sul','t'),
+             ('96000000000105','96000000',true,'ATIVA','9313100','DF','9701','BRASILIA','CRUZEIRO','cruzeiro','t'),
+             ('96000000000106','96000000',true,'ATIVA','8630504','GO','9373','GOIANIA','SETOR BUENO','setor bueno','t')`;
+    // Taguatinga já pesquisada (cobre Taguatinga Norte); Lago Sul já verificado; Asa Norte pesquisada só para outro segmento
+    await sql`insert into busca (filtros, status) values
+      (${sql.json({ uf: 'DF', cidade: 'Brasilia', segmento: 'clinica_odontologica', bairros: ['Taguatinga'] } as never)}, 'concluida'),
+      (${sql.json({ uf: 'DF', cidade: 'Brasília', segmento: 'academia', bairros: ['Asa Norte'] } as never)}, 'concluida')`;
+    await sql`insert into motor.empresa_processada (cnpj, processado_em, resultado) values ('96000000000104', now(), '{}')`;
+    const criar = (extra: Record<string, unknown> = {}) => app.inject({ method: 'POST', url: '/v1/buscas', headers: AUTH,
+      payload: { uf: 'DF', cidade: 'Brasília', segmento: 'clinica_odontologica', quantidade_desejada: 50, sortear_bairro: true, ...extra } });
+
+    // dois cliques: um bairro por busca, sem repetir
+    const [a, b] = await Promise.all([criar(), criar()]);
+    expect([a.statusCode, b.statusCode]).toEqual([201, 201]);
+    expect([...a.json().bairros, ...b.json().bairros].sort()).toEqual(['Asa Norte', 'Guara II']);
+    const [salva] = await sql`select filtros, criado_por from busca where id = ${a.json().id}`;
+    expect(salva!.filtros.bairros).toEqual(a.json().bairros);
+    expect(salva!.filtros.quantidade_desejada).toBe(50);
+    expect(salva!.filtros).not.toHaveProperty('sortear_bairro');
+    expect(salva!.criado_por).toBe('teste');
+
+    // todos pesquisados: volta ao que ainda tem empresa nova, menos os em andamento; depois não sobra nada
+    expect((await criar()).json().bairros).toEqual(['Taguatinga Norte']);
+    const fim = await criar();
+    expect(fim.statusCode).toBe(409);
+    expect(fim.json().erro).toContain('Não sobrou bairro');
+
+    // bairro marcado continua valendo, e sem o sorteio a busca é da cidade inteira
+    const marcada = await criar({ bairros: ['Lago Sul'] });
+    const inteira = await criar({ sortear_bairro: undefined });
+    const f = async (id: string) => (await sql`select filtros from busca where id = ${id}`)[0]!.filtros.bairros;
+    expect(await f(marcada.json().id)).toEqual(['Lago Sul']);
+    expect(await f(inteira.json().id)).toEqual([]);
+    await sql`truncate receita.estabelecimento, motor.empresa_processada`;
+  });
+
   it('busca automática: com "A revisar" sem WhatsApp, sorteia nicho e bairros ainda não pesquisados', async () => {
     await sql`truncate receita.estabelecimento, motor.empresa_processada`;
     await sql`delete from neo.config where chave like 'busca_auto_%'`;
