@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Sql } from '../db.ts';
-import { buscaAutomatica } from '../servicos/buscaAutomatica.ts';
+import { buscaAutomatica, sortearBairro } from '../servicos/buscaAutomatica.ts';
 
 export const FiltrosBusca = z.object({
   pais: z.string().length(2).default('BR'),
@@ -23,9 +23,28 @@ export function chaveBusca(f: Partial<z.infer<typeof FiltrosBusca>>): string {
 }
 
 export function rotasBuscas(app: FastifyInstance, sql: Sql) {
-  /** Registra a busca. A execução fica com o Motor 01 (Fase 1). */
+  /**
+   * Registra a busca. A execução fica com o Motor 01 (Fase 1).
+   * Com `sortear_bairro` e nenhum bairro informado, a Central sorteia um que ainda não foi pesquisado.
+   */
   app.post('/buscas', async (req, reply) => {
     const filtros = FiltrosBusca.parse(req.body);
+    const { sortear_bairro } = z.object({ sortear_bairro: z.boolean().default(false) }).parse(req.body);
+    if (sortear_bairro && !filtros.bairros.length) {
+      return sql.begin(async (t) => {
+        const tx = t as unknown as Sql;
+        // dois cliques seguidos não sorteiam o mesmo bairro (nem junto com a busca automática)
+        await tx`select pg_advisory_xact_lock(hashtext('busca_automatica'))`;
+        const bairro = await sortearBairro(tx, filtros);
+        if (!bairro) {
+          return reply.code(409).send({ erro: `Não sobrou bairro em ${filtros.cidade} com empresas novas desse segmento. Escolha outro segmento ou outra cidade.` });
+        }
+        const sorteada = { ...filtros, bairros: [bairro] };
+        const [b] = await tx`insert into busca (filtros, criado_por) values (${tx.json(sorteada as never)}, ${req.cliente})
+                             returning id, status, criado_em`;
+        return reply.code(201).send({ ...b, bairros: sorteada.bairros });
+      });
+    }
     // Mesma busca já na fila ou rodando: as duas pegariam as mesmas empresas. Repetir depois que terminar é válido
     // (o motor pula quem já foi verificado e traz as próximas empresas).
     const chave = chaveBusca(filtros);

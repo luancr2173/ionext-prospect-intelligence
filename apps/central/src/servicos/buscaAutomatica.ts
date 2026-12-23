@@ -1,4 +1,4 @@
-import { TODOS_CNAES_ALVO, normalizarNome, segmentoPorCnae } from '@ionext/dominio';
+import { SEGMENTOS, TODOS_CNAES_ALVO, normalizarNome, segmentoPorCnae } from '@ionext/dominio';
 import type { Sql } from '../db.ts';
 import { canalLateral } from '../rotas/empresas.ts';
 import { FiltrosBusca } from '../rotas/buscas.ts';
@@ -35,6 +35,43 @@ const normCidade = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 function sortearPorPeso<T>(lista: T[], peso: (x: T) => number, aleatorio: () => number): T[] {
   return lista.map((x) => ({ x, k: Math.pow(Math.max(aleatorio(), 1e-12), 1 / Math.max(peso(x), 1)) }))
     .sort((a, b) => b.k - a.k).map((y) => y.x);
+}
+
+/**
+ * Nova busca sem bairro marcado: sorteia um bairro da cidade que ainda não foi pesquisado para o segmento
+ * (bairro com mais empresas novas tem mais chance). Quando todos já foram, volta a um pesquisado que ainda
+ * tenha empresas novas, menos os que estão em andamento. Devolve null se não sobrou nenhum.
+ * "Nova" segue a regra do motor e do seletor: nunca verificada ou verificada há mais de 30 dias.
+ */
+export async function sortearBairro(
+  sql: Sql, f: { uf: string; cidade: string; segmento: string; cnaes: string[] }, aleatorio: () => number = Math.random,
+): Promise<string | null> {
+  const cnaes = f.cnaes.length ? f.cnaes : SEGMENTOS.find((s) => s.id === f.segmento)?.cnaes ?? [];
+  const uf = f.uf.toUpperCase();
+  const cidade = normCidade(f.cidade);
+  const bairros = await sql<{ chave: string; nome: string; novas: number }[]>`
+    select e.bairro_normalizado as chave, initcap(lower(mode() within group (order by e.bairro))) as nome, count(*)::int as novas
+      from receita.estabelecimento e
+      left join motor.empresa_processada p on p.cnpj = e.cnpj
+     where e.uf = ${uf}
+       and lower(extensions.unaccent(e.municipio_nome)) = ${cidade}
+       and e.situacao = 'ATIVA'
+       and coalesce(e.bairro_normalizado, '') <> ''
+       and e.cnae_principal = any(${cnaes}::text[])
+       and (p.processado_em is null or p.processado_em < now() - interval '30 days')
+     group by e.bairro_normalizado`;
+
+  const feitas = await sql<{ status: string; filtros: { uf?: string; cidade?: string; segmento?: string; bairros?: string[] } }[]>`
+    select status, filtros from busca where filtros->>'segmento' = ${f.segmento}`;
+  const termos = feitas
+    .filter((b) => (b.filtros.uf ?? '').toUpperCase() === uf && normCidade(b.filtros.cidade ?? '') === cidade)
+    .flatMap((b) => (b.filtros.bairros ?? []).map((x) => ({ termo: normalizarNome(x), ativa: ['planejada', 'executando', 'reprocessar'].includes(b.status) })))
+    .filter((t) => t.termo);
+  // a busca casa o bairro por "contém": quem pesquisou "Taguatinga" já pesquisou "Taguatinga Norte"
+  const ineditos = bairros.filter((b) => !termos.some((t) => b.chave.includes(t.termo)));
+  const candidatos = ineditos.length ? ineditos : bairros.filter((b) => !termos.some((t) => t.ativa && b.chave.includes(t.termo)));
+  const [sorteado] = sortearPorPeso(candidatos, (b) => b.novas, aleatorio);
+  return sorteado ? nomeBairro(sorteado.nome) : null;
 }
 
 export async function buscaAutomatica(sql: Sql, aleatorio: () => number = Math.random): Promise<ResultadoBuscaAuto> {

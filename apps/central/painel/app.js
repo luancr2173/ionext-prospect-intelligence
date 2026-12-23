@@ -498,7 +498,7 @@ function listaBuscas(buscas) {
 
 /**
  * Seletor de bairros com lista suspensa (vários de uma vez): busca, contagem de empresas do segmento
- * na base da Receita e quantas ainda não foram pesquisadas. Sem nada marcado = cidade inteira.
+ * na base da Receita e quantas ainda não foram pesquisadas. Sem nada marcado = sorteia um da cidade inteira.
  */
 function seletorBairros({ segmento, cidade, uf }) {
   let lista = [];
@@ -515,7 +515,7 @@ function seletorBairros({ segmento, cidade, uf }) {
   const raiz = h('div', { class: 'seletor' }, botao, painel);
 
   const desenharResumo = () => {
-    resumo.textContent = marcados.size === 0 ? 'Cidade inteira' : marcados.size === 1 ? [...marcados][0] : `${marcados.size} bairros selecionados`;
+    resumo.textContent = marcados.size === 0 ? 'Sortear na cidade inteira' : marcados.size === 1 ? [...marcados][0] : `${marcados.size} bairros selecionados`;
     resumo.classList.toggle('sem-selecao', marcados.size === 0);
     chips.replaceChildren(...[...marcados].map((b) => h('span', { class: 'sel-chip' }, b,
       h('button', { type: 'button', 'aria-label': `Remover ${b}`, onclick: () => { marcados.delete(b); desenharTudo(); } }, '×'))));
@@ -603,12 +603,12 @@ function formNovaBusca() {
       ev.preventDefault();
       botao.disabled = true;
       try {
-        await api('POST', '/v1/buscas', {
+        const criada = await api('POST', '/v1/buscas', {
           segmento: segmento.value, uf: uf.value.trim().toUpperCase(), cidade: cidade.value.trim(),
-          bairros: bairros.valores(),
+          bairros: bairros.valores(), sortear_bairro: bairros.valores().length === 0,
           quantidade_desejada: Number(quantidade.value),
         });
-        aviso('Busca criada. O motor começa em até 20 s.');
+        aviso(criada.bairros ? `Bairro sorteado: ${criada.bairros[0]}. O motor começa em até 20 s.` : 'Busca criada. O motor começa em até 20 s.');
         formBuscaCache = null;
         render();
       } catch (e) { aviso(e.message); } finally { botao.disabled = false; }
@@ -618,7 +618,7 @@ function formNovaBusca() {
     h('div', { class: 'pilha' },
       h('div', { class: 'campo' }, h('label', {}, 'Segmento'), segmento),
       h('div', { class: 'campo' }, h('label', {}, 'Bairros'), bairros.raiz, bairros.chips,
-        h('span', { class: 'ajuda' }, 'Marque um ou mais. Nenhum marcado = cidade inteira. "Taguatinga" também inclui Taguatinga Norte, Sul e Centro.')),
+        h('span', { class: 'ajuda' }, 'Nenhum marcado = sorteia um bairro da cidade que ainda não foi pesquisado. Se preferir, marque um ou mais. "Taguatinga" também inclui Taguatinga Norte, Sul e Centro.')),
       h('div', { class: 'grade', style: { gridTemplateColumns: '1fr 2fr 70px' } },
         h('div', { class: 'campo' }, h('label', {}, 'Quantidade'), quantidade),
         h('div', { class: 'campo' }, h('label', {}, 'Cidade'), cidade),

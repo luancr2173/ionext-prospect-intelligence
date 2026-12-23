@@ -142,7 +142,7 @@ Todas as rotas `/v1`, exceto `/health`, exigem `Authorization: Bearer <segredo>`
 
 | Método | Rota | Uso |
 |---|---|---|
-| POST | `/v1/buscas` | registra uma busca (UF, cidade, bairros, segmento, CNAEs, porte, quantidade) |
+| POST | `/v1/buscas` | registra uma busca (UF, cidade, bairros, segmento, CNAEs, porte, quantidade); `sortear_bairro: true` sem bairros sorteia um ainda não pesquisado |
 | GET | `/v1/buscas?status=` | lista buscas (o Motor 01 lê as `planejada`/`reprocessar` a cada 20 s) |
 | GET | `/v1/buscas/:id` | status da busca e nº de empresas |
 | POST | `/v1/buscas/:id/reprocessar` | pede ao Motor 01 para verificar de novo |
