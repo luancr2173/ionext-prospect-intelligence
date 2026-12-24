@@ -659,11 +659,9 @@ async function telaEmpresas(params) {
   const atualizarBarra = () => {
     barra.hidden = selecionadas.size === 0;
     const semZap = r.itens.filter((e) => selecionadas.has(e.oportunidade_id) && e.canal !== 'whatsapp').length;
-    const comSite = r.itens.filter((e) => selecionadas.has(e.oportunidade_id) && e.oportunidade && e.oportunidade !== 'A').length;
     barra.replaceChildren(
       h('span', {}, `${selecionadas.size} selecionada${selecionadas.size > 1 ? 's' : ''}`),
       semZap > 0 && h('span', { class: 'ajuda' }, `${semZap} sem WhatsApp: a Julia não vai abordar essas.`),
-      comSite > 0 && h('span', { class: 'ajuda' }, `${comSite} com site (B/C/D): não vão para a Julia.`),
       h('div', { class: 'acoes' },
         h('button', { class: 'botao azul pequeno', onclick: () => emLote('aprovada_para_contato', 'aprovadas para a Julia') }, 'Aprovar para a Julia'),
         h('button', { class: 'botao pequeno', onclick: () => emLote('revisada', 'marcadas como revisadas') }, 'Marcar revisadas'),
