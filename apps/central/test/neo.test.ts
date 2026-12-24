@@ -118,7 +118,7 @@ describe.skipIf(!URL)('Neo (schema neo)', () => {
     await cfg('hora_fim_sabado', '12');
   });
 
-  it('oportunidade com site (B/C/D) também entra na fila do Neo, com a oferta do tipo', async () => {
+  it('oportunidade com site (B/C/D) também entra na fila do Neo, com a oferta de agente', async () => {
     const op = await aprovada('Clínica Tipo B', '61 99876-0050', 'tipob');
     await sql`update oportunidade set tipo = 'B' where id = ${op}`;
     const [{ empresa_id }] = await sql`select empresa_id from oportunidade where id = ${op}` as unknown as [{ empresa_id: string }];
@@ -130,7 +130,7 @@ describe.skipIf(!URL)('Neo (schema neo)', () => {
                       ${sql.json([{ codigo: 'https', titulo: 'Conexão segura', detalhe: 'O site abre em HTTPS.' }])}, 'B')`;
     const [r] = await reservar();
     expect(r!.oportunidade_id).toBe(op);
-    expect(r!.contexto.oferta).toMatchObject({ produto: 'site', nome: 'reformulação do site' });
+    expect(r!.contexto.oferta).toMatchObject({ produto: 'agendamento', complementar: { produto: 'acompanhamento' } });
     expect(r!.contexto.diagnostico.resumo).toMatch(/tem site próprio/);
     expect(r!.contexto.diagnostico.auditoria).toEqual({ ponto_positivo: 'O site abre em HTTPS.', melhorias: ['Muito lento no celular'], sem_atendimento_automatico: true });
   });
@@ -294,23 +294,47 @@ describe.skipIf(!URL)('Neo (schema neo)', () => {
     await cfg('portfolio_url', '');
   });
 
-  it('oferta: clínica só com redes → site + modelo do ramo; loja de roupas só com redes → agente primeiro', async () => {
-    const clinica = await aprovada('Clínica Oferta', '61 99876-0040', 'oferta1');
-    const [a] = await sql`select neo.montar_contexto(${clinica}) as c`;
-    expect(a!.c.oferta).toMatchObject({ produto: 'site', nome: 'site profissional', complementar: { produto: 'agendamento' } });
-    expect(a!.c.oportunidade.objetivo).toBe('apresentar site profissional');
-    expect(a!.c.modelo).toMatchObject({ slug: 'estetica', url: 'https://ionext.vercel.app/modelos/estetica/' });
-    const loja = await aprovada('Roupas Oferta', '61 99876-0041', 'oferta2');
-    await sql`update empresa set segmento = 'loja_roupas' where id = (select empresa_id from oportunidade where id = ${loja})`;
-    const [b] = await sql`select neo.montar_contexto(${loja}) as c`;
-    expect(b!.c.oferta).toMatchObject({ produto: 'atendimento', complementar: { produto: 'site', nome: 'site profissional' } });
-    expect(b!.c.oferta.ganhos.length).toBe(3);
-    expect(b!.c.modelo).toBeNull();
-    expect(JSON.stringify(b!.c.oferta)).not.toMatch(/\d+ ?%|R\$/);
-    expect(b!.c.regras.join(' ')).toContain('oferta.complementar só se o cliente mostrar interesse');
+  it('oferta: sempre agente de IA, com ou sem site ou redes; site e landing page ficam como complementar', async () => {
+    const op = await aprovada('Empresa Oferta', '61 99876-0040', 'oferta1');
+    const casos: [string, string, string, string][] = [
+      ['clinica_odontologica', 'SEM_SITE', 'agendamento', 'site'],
+      ['clinica_odontologica', 'SOMENTE_REDES', 'agendamento', 'site'],
+      ['restaurante', 'SEM_SITE', 'atendimento', 'site'],
+      ['loja_roupas', 'SOMENTE_REDES', 'atendimento', 'site'],
+      ['aut_pintor', 'SEM_SITE', 'atendimento', 'site'],
+      ['imobiliaria', 'SITE_EXISTENTE', 'atendimento', 'acompanhamento'],
+      ['pet_shop', 'PRESENCA_FRACA', 'agendamento', 'acompanhamento'],
+    ];
+    for (const [seg, cls, produto, complementar] of casos) {
+      await sql`update empresa set segmento = ${seg} where id = (select empresa_id from oportunidade where id = ${op})`;
+      await sql`update presenca_digital set classificacao = ${cls} where empresa_id = (select empresa_id from oportunidade where id = ${op})`;
+      const [r] = await sql`select neo.montar_contexto(${op}) as c`;
+      expect([seg, cls, r!.c.oferta.produto, r!.c.oferta.complementar.produto]).toEqual([seg, cls, produto, complementar]);
+      expect(r!.c.oferta.ganhos).toHaveLength(3);
+      expect(r!.c.modelo).toBeNull();
+      expect(r!.c.oportunidade.objetivo).toContain('agente de IA');
+      expect(JSON.stringify(r!.c.oferta)).not.toMatch(/\d+ ?%|R\$/);
+      expect(r!.c.regras.join(' ')).toContain('oferta.complementar só se o cliente mostrar interesse');
+      expect(r!.c.regras.join(' ')).toContain('também cria sites e landing pages');
+    }
   });
 
-  it('modelo do ramo: escolhe pelo nome e pelo CNAE; celular com modelo vira oferta de site', async () => {
+  it('oferta: quem já ouviu a oferta de site antes de 24/12/2026 continua nela; quem só recebeu a abertura passa para agente', async () => {
+    const op = await aprovada('Clínica Antiga Oferta', '61 99876-0042', 'oferta3');
+    await sql`update presenca_digital set classificacao = 'SEM_SITE' where empresa_id = (select empresa_id from oportunidade where id = ${op})`;
+    const oferta = async () => (await sql`select neo.montar_contexto(${op}) as c`)[0]!.c;
+    const [x] = await sql`insert into neo.envio (oportunidade_id, tipo, telefone, destino, teste, status, mensagem, enviado_em)
+      values (${op}, 'primeira', '+5561998760042', '+5561998760042', false, 'enviado', 'Quem é o responsável? Tenho uma ideia para vocês.', '2026-12-22 12:00+00') returning id`;
+    expect((await oferta()).oferta.produto).toBe('agendamento');
+    await sql`update neo.envio set mensagem = 'Procurei e não encontrei um site de vocês.' where id = ${x!.id}`;
+    const c = await oferta();
+    expect(c.oferta).toMatchObject({ produto: 'site', complementar: { produto: 'agendamento' } });
+    expect(c.modelo).toMatchObject({ slug: 'estetica' });
+    await sql`update neo.envio set enviado_em = '2026-12-26 12:00+00' where id = ${x!.id}`;
+    expect((await oferta()).oferta.produto).toBe('agendamento');
+  });
+
+  it('modelo do ramo: escolhe pelo nome e pelo CNAE', async () => {
     const casos: [string, string, string | null, string][] = [
       ['X-Tudo Brasil', 'restaurante', null, 'hamburgueria'],
       ['Pizzaria da Praça', 'restaurante', null, 'pizzaria'],
@@ -326,15 +350,14 @@ describe.skipIf(!URL)('Neo (schema neo)', () => {
     for (const [nome, seg, cnae, slug] of casos) {
       const op = await aprovada(nome, `61 99876-07${String(i).padStart(2, '0')}`, `modelo${i++}`);
       await sql`update empresa set segmento = ${seg}, cnae_principal = ${cnae} where id = (select empresa_id from oportunidade where id = ${op})`;
-      const [r] = await sql`select neo.montar_contexto(${op}) as c`;
-      expect([nome, r!.c.modelo?.slug]).toEqual([nome, slug]);
-      expect(r!.c.oferta.produto).toBe('site');
+      const [r] = await sql`select public.modelo_do_ramo(empresa_id) as m from oportunidade where id = ${op}`;
+      expect([nome, r!.m?.slug]).toEqual([nome, slug]);
     }
     await cfg('modelos_url', 'https://exemplo.test/m/');
     const op = await aprovada('Hamburgueria Teste', '61 99876-0799', 'modelo-url');
     await sql`update empresa set segmento = 'restaurante' where id = (select empresa_id from oportunidade where id = ${op})`;
-    const [r] = await sql`select neo.montar_contexto(${op}) as c`;
-    expect(r!.c.modelo.url).toBe('https://exemplo.test/m/hamburgueria/');
+    const [r] = await sql`select public.modelo_do_ramo(empresa_id) as m from oportunidade where id = ${op}`;
+    expect(r!.m.url).toBe('https://exemplo.test/m/hamburgueria/');
     await cfg('modelos_url', 'https://ionext.vercel.app/modelos');
   });
 
