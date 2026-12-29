@@ -661,7 +661,7 @@ async function telaEmpresas(params) {
     const semZap = r.itens.filter((e) => selecionadas.has(e.oportunidade_id) && e.canal !== 'whatsapp').length;
     barra.replaceChildren(
       h('span', {}, `${selecionadas.size} selecionada${selecionadas.size > 1 ? 's' : ''}`),
-      semZap > 0 && h('span', { class: 'ajuda' }, `${semZap} sem WhatsApp: a Julia não vai abordar essas.`),
+      semZap > 0 && h('span', { class: 'ajuda' }, `${semZap} sem WhatsApp: ${semZap > 1 ? 'não entram' : 'não entra'} na fila da Julia.`),
       h('div', { class: 'acoes' },
         h('button', { class: 'botao azul pequeno', onclick: () => emLote('aprovada_para_contato', 'aprovadas para a Julia') }, 'Aprovar para a Julia'),
         h('button', { class: 'botao pequeno', onclick: () => emLote('revisada', 'marcadas como revisadas') }, 'Marcar revisadas'),
@@ -671,7 +671,7 @@ async function telaEmpresas(params) {
   const emLote = async (status, texto) => {
     try {
       const x = await api('POST', '/v1/oportunidades/status-em-lote', { ids: [...selecionadas], status });
-      aviso(`${x.atualizadas} ${texto}.`);
+      aviso(`${x.atualizadas} ${texto}.${x.sem_whatsapp ? ` ${x.sem_whatsapp} sem WhatsApp ${x.sem_whatsapp > 1 ? 'ficaram' : 'ficou'} de fora.` : ''}`);
       render();
     } catch (e) { aviso(e.message); }
   };
@@ -713,7 +713,7 @@ async function telaEmpresas(params) {
       sel('prioridade', { alta: 'Alta', media: 'Média', baixa: 'Baixa' }, 'Toda prioridade'),
       sel('status', STATUS, 'Todo status')),
     filtros.canal !== 'fixo' ? '' : h('p', { class: 'ajuda', style: { margin: '-6px 0 14px' } },
-      'Telefone fixo não tem WhatsApp: a Julia não aborda essas empresas. Dá para ligar ou procurar um celular no perfil do Google e registrar na “Verificação manual” da ficha.'),
+      'Telefone fixo não tem WhatsApp: a Julia não aborda essas empresas e elas não entram no funil. Dá para ligar ou procurar um celular no perfil do Google e registrar na “Verificação manual” da ficha.'),
     barra,
     h('div', { class: 'cartao', style: { padding: '14px 10px' } },
       r.itens.length === 0 ? h('div', { class: 'vazio' }, 'Nenhuma empresa com esses filtros.') :
@@ -754,10 +754,9 @@ const relativo = (iso) => {
   return `há ${Math.round(min / 1440)} d`;
 };
 
-async function telaFunil(params) {
+async function telaFunil() {
   const geracao = geracaoTela; // se o usuário trocar de aba antes de os dados chegarem, esta tela não desenha mais
-  const canal = params.get('canal') || '';
-  const r = await api('GET', `/v1/pipeline${canal ? `?canal=${canal}` : ''}`);
+  const r = await api('GET', '/v1/pipeline'); // só vem quem tem WhatsApp
   atualizarMotor();
 
   const prazos = r.prazos || {};
@@ -783,12 +782,11 @@ async function telaFunil(params) {
       if (!m) { render(); return; } // cancelou: o cartão volta para onde estava
       extra = m;
     }
-    if (status === 'aprovada_para_contato' && op.canal !== 'whatsapp') aviso('Sem WhatsApp: aprovada, mas a Julia não vai abordar esta empresa.');
     try {
       await api('PATCH', `/v1/oportunidades/${op.id}`, { status, ...extra });
-      if (!(status === 'aprovada_para_contato' && op.canal !== 'whatsapp')) aviso(`Movida para “${STATUS[status]}”.`);
+      aviso(`Movida para “${STATUS[status]}”.`);
       render();
-    } catch (e) { aviso(e.message); }
+    } catch (e) { aviso(e.message); render(); } // recusou: o cartão volta para onde estava
   };
 
   const cartaoOp = (op) => {
@@ -859,7 +857,7 @@ async function telaFunil(params) {
           (chave === 'perdida' || chave === 'ganha') && h('button', { class: 'dobrar', type: 'button', title: dobradas.has(chave) ? 'Mostrar coluna' : 'Recolher coluna',
             'aria-label': dobradas.has(chave) ? `Mostrar ${rotulo}` : `Recolher ${rotulo}`, onclick: (ev) => { ev.stopPropagation(); alternarDobra(chave); } }, dobradas.has(chave) ? '›' : '‹'))),
       dobradas.has(chave) ? null : etapa.itens.length === 0 ? h('div', { class: 'coluna-vazia' }, 'Nada aqui') : etapa.itens.map(cartaoOp),
-      !dobradas.has(chave) && etapa.total > etapa.itens.length && h('a', { class: 'coluna-mais', href: `#/empresas?status=${status === 'revisada' ? 'nova' : status}` }, `+ ${etapa.total - etapa.itens.length} na lista`));
+      !dobradas.has(chave) && etapa.total > etapa.itens.length && h('a', { class: 'coluna-mais', href: `#/empresas?status=${status === 'revisada' ? 'nova' : status}${['revisar', 'aprovada_para_contato'].includes(chave) ? '&canal=whatsapp' : ''}` }, `+ ${etapa.total - etapa.itens.length} na lista`));
     return col;
   };
 
@@ -875,15 +873,13 @@ async function telaFunil(params) {
       kanban.querySelectorAll('.card-op').forEach((c) => { c.hidden = !!t && !c.dataset.nome.includes(t); });
     } });
 
-  const filtro = (valor, rotulo) => h('a', { class: `aba-canal${canal === valor ? ' ativa' : ''}`, 'data-canal': valor, href: `#/funil${valor ? `?canal=${valor}` : ''}` }, rotulo);
   if (geracao !== geracaoTela) return;
   $app.replaceChildren(
     h('div', { class: 'cabecalho' }, h('div', {},
       h('span', { class: 'indice mono' }, '(02) — CRM'),
       h('h1', {}, 'Fu', h('em', {}, 'nil')),
-      h('p', { class: 'legenda' }, 'Arraste os cartões entre as etapas ou use “Mover para…”. A Julia só aborda quem está em “Na fila da Julia” e tem WhatsApp. Quando “A revisar” fica sem empresas com WhatsApp, uma busca nova começa sozinha.'))),
+      h('p', { class: 'legenda' }, 'Arraste os cartões entre as etapas ou use “Mover para…”. Só entram empresas com WhatsApp; as outras ficam em Empresas. A Julia aborda quem está em “Na fila da Julia”. Quando “A revisar” zera, uma busca nova começa sozinha.'))),
     h('div', { class: 'linha-filtros' },
-      h('div', { class: 'abas-canal' }, filtro('', 'Todos os canais'), filtro('whatsapp', 'Com WhatsApp'), filtro('fixo', 'Só telefone fixo')),
       buscaFunil),
     kanban);
   $app.classList.add('largo');
@@ -2763,7 +2759,7 @@ async function render() {
         if (!document.hidden && !editando) telaInicio().catch(() => {});
       }, 10_000);
     } else if (caminho === '/empresas') await telaEmpresas(params);
-    else if (caminho === '/funil') await telaFunil(params);
+    else if (caminho === '/funil') await telaFunil();
     else if (caminho === '/demandas') await telaDemandas(params);
     else if (caminho === '/calendario') await telaCalendario(params);
     else if (caminho === '/resultados') await telaResultados(params);

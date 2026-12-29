@@ -51,6 +51,16 @@ export function canalLateral(sql: Sql) {
     ) ch on true`;
 }
 
+/**
+ * Regra do funil: empresa sem WhatsApp não entra. Antes do primeiro contato ("A revisar" e "Na fila da Julia")
+ * só conta quem tem WhatsApp; depois da abordagem o histórico fica. É calculada na leitura, então a empresa
+ * entra sozinha se um celular for encontrado e sai se o número não tiver WhatsApp. Use com o alias "o" (oportunidade).
+ */
+export function noFunil(sql: Sql) {
+  return sql`(o.status not in ('nova', 'revisada', 'aprovada_para_contato')
+              or exists (select 1 from neo._whatsapp(o.empresa_id)))`;
+}
+
 /** Lista de empresas com os filtros da tela Empresas (sem o canal, que é aplicado depois). */
 function consultaBase(sql: Sql, f: z.infer<typeof Filtros>) {
   return sql`

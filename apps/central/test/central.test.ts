@@ -219,7 +219,7 @@ describe.skipIf(!URL)('Central de Oportunidades (integração)', () => {
 
   it('painel: resumo, reprocessar busca, aprovar oportunidade e sinal de vida do motor', async () => {
     const [b] = await sql`insert into busca (filtros, status) values ('{"segmento":"clinica_odontologica"}', 'concluida') returning id`;
-    const ing = await ingest([candidata()], b!.id);
+    const ing = await ingest([candidata({ contatos: [{ tipo: 'telefone', valor: '(61) 99811-2233', publico_comercial: true, evidencia_ref: 'osm1' }] })], b!.id);
     const empresaId = ing.json().resultados[0].empresa_id;
 
     const resumo = (await app.inject({ method: 'GET', url: '/v1/painel/resumo', headers: AUTH })).json();
@@ -270,19 +270,36 @@ describe.skipIf(!URL)('Central de Oportunidades (integração)', () => {
 
     const ids = zap.itens.map((e: { oportunidade_id: string }) => e.oportunidade_id);
     const lote = await app.inject({ method: 'POST', url: '/v1/oportunidades/status-em-lote', headers: AUTH, payload: { ids, status: 'aprovada_para_contato' } });
-    expect(lote.json()).toEqual({ atualizadas: 2 });
+    expect(lote.json()).toEqual({ atualizadas: 2, sem_whatsapp: 0 });
 
     const funil = (await app.inject({ method: 'GET', url: '/v1/pipeline', headers: AUTH })).json();
     expect(funil.etapas.aprovada_para_contato.total).toBe(2);
-    expect(funil.etapas.revisar.total).toBe(1);
-    expect(funil.etapas.revisar.itens[0]).toMatchObject({ nome_fantasia: 'Clínica Sorriso Feliz', canal: 'fixo' });
-    const soZap = (await app.inject({ method: 'GET', url: '/v1/pipeline?canal=whatsapp', headers: AUTH })).json();
-    expect(soZap.etapas.revisar).toBeUndefined();
+    expect(funil.etapas.revisar).toBeUndefined(); // só telefone fixo não entra no funil
+
+    // sem WhatsApp não vai para a fila da Julia, nem uma a uma nem em lote
+    const idFixo = fixo.itens[0].oportunidade_id;
+    const negada = await app.inject({ method: 'PATCH', url: `/v1/oportunidades/${idFixo}`, headers: AUTH, payload: { status: 'aprovada_para_contato' } });
+    expect(negada.statusCode).toBe(409);
+    const loteFixo = await app.inject({ method: 'POST', url: '/v1/oportunidades/status-em-lote', headers: AUTH, payload: { ids: [idFixo], status: 'aprovada_para_contato' } });
+    expect(loteFixo.json()).toEqual({ atualizadas: 0, sem_whatsapp: 1 });
+    // as que já estavam na fila também somem do funil, do resumo e do "Para hoje"
+    await sql`update oportunidade set status = 'aprovada_para_contato' where id = ${idFixo}`;
+    await sql`update oportunidade set etapa_desde = now() - interval '11 days' where id = ${idFixo}`;
+    const semFixo = (await app.inject({ method: 'GET', url: '/v1/pipeline', headers: AUTH })).json();
+    expect(semFixo.etapas.aprovada_para_contato.total).toBe(2);
+    expect((await app.inject({ method: 'GET', url: '/v1/painel/resumo', headers: AUTH })).json().totais).toMatchObject({ oportunidades: 2, aguardando_revisao: 0, aprovadas: 2 });
+    expect((await app.inject({ method: 'GET', url: '/v1/painel/hoje', headers: AUTH })).json().itens).toEqual([]);
+    // achou um celular: entra sozinha
+    const [achado] = await sql`insert into contato (empresa_id, tipo, valor, valor_normalizado, publico_comercial)
+      select empresa_id, 'whatsapp', '(61) 99700-1122', '+5561997001122', true from oportunidade where id = ${idFixo} returning id`;
+    const comCelular = (await app.inject({ method: 'GET', url: '/v1/pipeline', headers: AUTH })).json();
+    expect(comCelular.etapas.aprovada_para_contato.total).toBe(3);
+    await sql`delete from contato where id = ${achado!.id}`;
 
     // lote não mexe em quem já está no meio da conversa
     await sql`update oportunidade set status = 'respondeu' where id = ${ids[0]}`;
     const lote2 = await app.inject({ method: 'POST', url: '/v1/oportunidades/status-em-lote', headers: AUTH, payload: { ids, status: 'descartada' } });
-    expect(lote2.json()).toEqual({ atualizadas: 1 });
+    expect(lote2.json()).toEqual({ atualizadas: 1, sem_whatsapp: 0 });
 
     // tempo na etapa, histórico, "hoje" e conversão
     const [h1] = await sql`select count(*)::int as n from oportunidade_etapa where oportunidade_id = ${ids[0]} and para = 'respondeu'`;
@@ -559,7 +576,7 @@ describe.skipIf(!URL)('Central de Oportunidades (integração)', () => {
     expect(apr.json().status).toBe('aprovada_para_contato');
     await app.inject({ method: 'PATCH', url: `/v1/oportunidades/${op!.id}`, headers: AUTH, payload: { status: 'revisada' } });
     const lote = await app.inject({ method: 'POST', url: '/v1/oportunidades/status-em-lote', headers: AUTH, payload: { ids: [op!.id], status: 'aprovada_para_contato' } });
-    expect(lote.json()).toEqual({ atualizadas: 1 });
+    expect(lote.json()).toEqual({ atualizadas: 1, sem_whatsapp: 0 });
     expect((await app.inject({ method: 'POST', url: '/v1/auditorias', headers: AUTH, payload: { ...diag, motor: 'x' } })).statusCode).toBe(400);
   });
 
