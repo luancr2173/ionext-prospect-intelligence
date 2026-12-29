@@ -16,6 +16,7 @@ const Filtros = z.object({
   busca: z.string().uuid().optional(),
   q: z.string().max(100).optional(),
   canal: z.enum(['whatsapp', 'fixo', 'email', 'sem_contato']).optional(),
+  contato: z.enum(['meu', 'julia']).optional(), // quem fez o primeiro contato
   limite: z.coerce.number().int().min(1).max(200).default(50),
   pagina: z.coerce.number().int().min(1).default(1),
 });
@@ -61,12 +62,26 @@ export function noFunil(sql: Sql) {
               or exists (select 1 from neo._whatsapp(o.empresa_id)))`;
 }
 
+/**
+ * Contato feito por uma pessoa, não pela Julia. Vale a marca "contato_manual" (botão "Eu entrei em contato"),
+ * a não ser que a Julia tenha feito uma primeira abordagem depois dela; e vale também quem foi movido à mão para
+ * depois do contato sem nenhuma mensagem da Julia. Use com o alias "o" (oportunidade).
+ */
+export function contatoManual(sql: Sql) {
+  return sql`(case when o.status not in ('abordada', 'respondeu', 'reuniao', 'proposta', 'ganha', 'perdida') then false else
+      exists (select 1 from interacao im where im.oportunidade_id = o.id and im.resultado = 'contato_manual'
+                 and not exists (select 1 from neo.envio xm where xm.oportunidade_id = o.id and xm.tipo = 'primeira'
+                                    and xm.status = 'enviado' and not xm.teste and xm.enviado_em > im.registrado_em))
+      or (o.status <> 'perdida' and not exists (select 1 from neo.envio xm where xm.oportunidade_id = o.id
+                                                  and xm.status = 'enviado' and not xm.teste)) end)`;
+}
+
 /** Lista de empresas com os filtros da tela Empresas (sem o canal, que é aplicado depois). */
 function consultaBase(sql: Sql, f: z.infer<typeof Filtros>) {
   return sql`
       select e.id, e.nome_fantasia, e.cnpj, e.segmento, e.uf, e.cidade, e.bairro,
              p.classificacao, p.confiabilidade, p.url_site, o.id as oportunidade_id, o.tipo as oportunidade,
-             o.lead_score, o.prioridade, o.status, ch.canal, ch.telefone
+             o.lead_score, o.prioridade, o.status, coalesce(${contatoManual(sql)}, false) as contato_manual, ch.canal, ch.telefone
         from empresa e
         left join presenca_digital p on p.empresa_id = e.id
         left join lateral (
@@ -81,6 +96,8 @@ function consultaBase(sql: Sql, f: z.infer<typeof Filtros>) {
          ${f.classificacao ? sql`and p.classificacao = ${f.classificacao}` : sql``}
          ${f.prioridade ? sql`and o.prioridade = ${f.prioridade}` : sql``}
          ${f.status ? sql`and o.status = ${f.status}` : sql``}
+         ${f.contato === 'meu' ? sql`and ${contatoManual(sql)}` : sql``}
+         ${f.contato === 'julia' ? sql`and o.status in ('abordada', 'respondeu', 'reuniao', 'proposta', 'ganha', 'perdida') and not ${contatoManual(sql)}` : sql``}
          ${f.busca ? sql`and exists (select 1 from busca_resultado br where br.busca_id = ${f.busca} and br.empresa_id = e.id)` : sql``}
          ${f.q ? sql`and (e.nome_normalizado like ${'%' + f.q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') + '%'} or e.cnpj = ${f.q.replace(/[^0-9A-Za-z]/g, '').toUpperCase()})` : sql``}`;
 }
@@ -165,7 +182,7 @@ export function rotasEmpresas(app: FastifyInstance, sql: Sql) {
                    coalesce((select json_agg(json_build_object('id', t.id, 'titulo', t.titulo, 'vence_em', t.vence_em::text,
                                                                'concluida_em', t.concluida_em) order by t.concluida_em nulls first, t.vence_em)
                                from tarefa t where t.oportunidade_id = o.id), '[]') as tarefas,
-                   public.oferta_da_oportunidade(o.id) as oferta
+                   public.oferta_da_oportunidade(o.id) as oferta, ${contatoManual(sql)} as contato_manual
             from oportunidade o where o.empresa_id = ${id}`,
       sql`select * from revisao_merge where status = 'pendente' and (empresa_a = ${id} or empresa_b = ${id})`,
       sql`select numero, fonte from neo._whatsapp(${id})`,

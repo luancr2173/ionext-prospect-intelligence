@@ -615,4 +615,49 @@ describe.skipIf(!URL)('Neo (schema neo)', () => {
     expect(await st(d)).toBe('aprovada_para_contato');
     expect(await st(a)).toBe('revisada'); // e ela mesma não volta sozinha
   });
+
+  it('contato feito por mim: vai para a etapa própria, a Julia não aborda e dá para desfazer', async () => {
+    const http = (method: 'GET' | 'POST' | 'DELETE' | 'PATCH', url: string, payload?: object) => app.inject({ method, url, headers: AUTH, payload });
+    const id = await aprovada('Clínica Minha', '61 99876-0201', 'minha');
+    const daJulia = await aprovada('Clínica da Julia', '61 99876-0202', 'dajulia');
+    const [{ empresa_id }] = await sql`select empresa_id from oportunidade where id = ${id}` as unknown as [{ empresa_id: string }];
+    // outra oportunidade aprovada da mesma empresa também não pode ser abordada
+    const [irma] = await sql`insert into oportunidade (empresa_id, tipo, lead_score, prioridade, status)
+                             values (${empresa_id}, 'D', 50, 'media', 'aprovada_para_contato') returning id`;
+    await cfg('modo_teste', 'false');
+
+    const r = await http('POST', `/v1/oportunidades/${id}/contato-manual`, { canal: 'telefone', observacao: 'Falei com a Ana.' });
+    expect(r.statusCode).toBe(201);
+    const envios = await reservar();
+    expect(envios.map((e) => e.oportunidade_id)).toEqual([daJulia]);
+    await sql`select neo.registrar_envio(${envios[0]!.envio_id}, 'Oi!', true)`;
+
+    const { etapas } = (await http('GET', '/v1/pipeline')).json();
+    expect(etapas.manual.itens.map((x: { id: string }) => x.id)).toEqual([id]);
+    expect(etapas.manual.itens[0].contato_manual).toBe(true);
+    expect(etapas.abordada.itens.map((x: { id: string }) => x.id)).toEqual([daJulia]);
+    const nomes = async (q: string) => (await http('GET', `/v1/empresas?${q}`)).json().itens.map((x: { nome_fantasia: string }) => x.nome_fantasia);
+    expect(await nomes('contato=julia')).toEqual(['Clínica da Julia']);
+    await sql`delete from oportunidade where id = ${irma!.id}`; // a lista mostra a oportunidade de maior score
+    expect(await nomes('contato=meu')).toEqual(['Clínica Minha']);
+    const ficha = (await http('GET', `/v1/empresas/${empresa_id}`)).json();
+    expect(ficha.oportunidades[0].interacoes[0].resumo).toBe('Você entrou em contato por telefone. Falei com a Ana.');
+
+    // respondeu: segue no funil, ainda marcada como contato da pessoa
+    await http('PATCH', `/v1/oportunidades/${id}`, { status: 'respondeu' });
+    expect((await http('GET', '/v1/pipeline')).json().etapas.respondeu.itens[0].contato_manual).toBe(true);
+    expect((await http('DELETE', `/v1/oportunidades/${id}/contato-manual`)).statusCode).toBe(409);
+
+    // desfazer: volta para "A revisar" e a Julia deixa de estar pausada
+    await http('PATCH', `/v1/oportunidades/${id}`, { status: 'abordada' });
+    expect((await http('DELETE', `/v1/oportunidades/${id}/contato-manual`)).json().status).toBe('revisada');
+    expect((await sql`select neo_pausado_em from oportunidade where id = ${id}`)[0]!.neo_pausado_em).toBeNull();
+
+    // reaprovar para a Julia depois de um contato meu solta a pausa
+    await http('POST', `/v1/oportunidades/${id}/contato-manual`, {});
+    await http('PATCH', `/v1/oportunidades/${id}`, { status: 'aprovada_para_contato' });
+    expect((await reservar()).map((e) => e.oportunidade_id)).toEqual([id]);
+    // com a Julia enviando agora, o contato manual é recusado
+    expect((await http('POST', `/v1/oportunidades/${id}/contato-manual`, {})).statusCode).toBe(409);
+  });
 });
