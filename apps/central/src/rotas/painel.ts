@@ -2,7 +2,7 @@ import { SEGMENTOS } from '@ionext/dominio';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Sql } from '../db.ts';
-import { canalLateral, noFunil } from './empresas.ts';
+import { canalLateral, contatoManual, noFunil } from './empresas.ts';
 
 /** Motivos de perda (lista curta, para dar para comparar) e como aparecem para as pessoas. */
 export const MOTIVOS_PERDA = ['preco', 'sem_interesse', 'ja_tem_fornecedor', 'parou_de_responder', 'momento', 'outro'] as const;
@@ -10,6 +10,10 @@ export const ROTULO_MOTIVO: Record<(typeof MOTIVOS_PERDA)[number], string> = {
   preco: 'preço', sem_interesse: 'sem interesse', ja_tem_fornecedor: 'já tem site ou fornecedor',
   parou_de_responder: 'parou de responder', momento: 'não é o momento', outro: 'outro motivo',
 };
+
+/** Quem pausou a Julia quando uma pessoa registrou o próprio contato (para desfazer só essa pausa). */
+const PAUSA_CONTATO = 'contato_manual';
+const CANAL_CONTATO = { whatsapp: 'pelo WhatsApp', telefone: 'por telefone', email: 'por e-mail', presencial: 'pessoalmente', outro: 'por outro canal' } as const;
 
 /** Dias numa etapa até a oportunidade ser considerada parada (destaque no funil e na lista "Hoje"). */
 export const PRAZO_ETAPA = { aprovada_para_contato: 3, abordada: 7, respondeu: 1, reuniao: 7, proposta: 10 } as const;
@@ -247,6 +251,7 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
   /**
    * Funil comercial (visão de CRM): oportunidades por etapa, com canal de contato,
    * último envio do Neo e última interação. "nova" e "revisada" formam a etapa "A revisar".
+   * "abordada" se divide em duas: "manual" (contato feito por uma pessoa) e "abordada" (pela Julia).
    * Quem não tem WhatsApp não entra no funil (ver noFunil); a empresa continua na tela Empresas.
    */
   app.get('/pipeline', async (req) => {
@@ -263,7 +268,9 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
                o.reuniao_em, o.proposta_valor::float as proposta_valor, o.previsao_fechamento::text as previsao_fechamento,
                o.neo_pausado_em, o.motivo_perda,
                floor(extract(epoch from now() - o.etapa_desde) / 86400)::int as dias_na_etapa,
-               case when o.status in ('nova', 'revisada') then 'revisar' else o.status end as etapa,
+               case when o.status in ('nova', 'revisada') then 'revisar'
+                    when o.status = 'abordada' and ${contatoManual(sql)} then 'manual' else o.status end as etapa,
+               ${contatoManual(sql)} as contato_manual,
                e.id as empresa_id, e.nome_fantasia, e.bairro, e.segmento, ch.canal, ch.telefone,
                public.oferta_da_oportunidade(o.id) ->> 'produto' as oferta,
                (select max(i.registrado_em) from interacao i where i.oportunidade_id = o.id) as ultima_interacao,
@@ -292,6 +299,63 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
     return { etapas, prazos: PRAZO_ETAPA, valores: Object.fromEntries(valores.map((v) => [v.status, { valor: v.valor, com_valor: v.com_valor }])) };
   });
 
+  // aprovar para a Julia de propósito desfaz a pausa criada pelo contato manual (senão ela ficaria na fila sem sair)
+  const soltarPausa = sql`, neo_pausado_em = case when neo_pausado_por = ${PAUSA_CONTATO} then null else neo_pausado_em end,
+                            neo_pausado_por = nullif(neo_pausado_por, ${PAUSA_CONTATO})`;
+
+  /**
+   * "Eu entrei em contato": a pessoa falou com a empresa por conta própria. Vai para "Contatadas por mim" e a Julia
+   * fica pausada em todas as oportunidades da empresa, para não haver contato em dobro.
+   */
+  app.post('/oportunidades/:id/contato-manual', async (req, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const p = z.object({
+      canal: z.enum(['whatsapp', 'telefone', 'email', 'presencial', 'outro']).default('whatsapp'),
+      observacao: z.string().trim().max(1000).optional(),
+    }).parse(req.body ?? {});
+    const r = await sql.begin(async (tx) => {
+      const [o] = await tx`select o.empresa_id, o.status, neo._bloqueada(o.empresa_id) as bloqueada,
+                                  exists (select 1 from neo.envio x join oportunidade o2 on o2.id = x.oportunidade_id
+                                           where o2.empresa_id = o.empresa_id and x.status = 'reservado' and not x.teste) as enviando
+                             from oportunidade o where o.id = ${id} for update of o`;
+      if (!o) return { codigo: 404, erro: 'oportunidade não encontrada' };
+      if (o.bloqueada) return { codigo: 409, erro: 'Esta empresa pediu para não ser contatada.' };
+      if (!['nova', 'revisada', 'aprovada_para_contato', 'abordada'].includes(o.status as string)) {
+        return { codigo: 409, erro: 'Só dá para registrar o primeiro contato antes de a empresa responder.' };
+      }
+      if (o.enviando) return { codigo: 409, erro: 'A Julia está enviando uma mensagem para esta empresa agora. Confira em alguns minutos.' };
+      await tx`update oportunidade set status = 'abordada', responsavel = ${req.cliente} where id = ${id}`;
+      await tx`update oportunidade set neo_pausado_em = now(), neo_pausado_por = ${PAUSA_CONTATO}
+                where empresa_id = ${o.empresa_id as string} and neo_pausado_em is null`;
+      await tx`insert into interacao (oportunidade_id, canal, direcao, resumo, resultado, registrado_por)
+               values (${id}, ${p.canal}, 'saida', ${`Você entrou em contato ${CANAL_CONTATO[p.canal]}.${p.observacao ? ` ${p.observacao}` : ''}`},
+                       'contato_manual', ${req.cliente})`;
+      return null;
+    });
+    if (r) return reply.code(r.codigo).send({ erro: r.erro });
+    return reply.code(201).send({ id, status: 'abordada', contato_manual: true });
+  });
+
+  /** Desfaz a marca (clique errado): volta para "A revisar", ou para "Abordadas" se a Julia já tinha falado com a empresa. */
+  app.delete('/oportunidades/:id/contato-manual', async (req, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const o = await sql.begin(async (tx) => {
+      const [atual] = await tx`select o.empresa_id from oportunidade o
+                                where o.id = ${id} and o.status = 'abordada' and ${contatoManual(sql)} for update of o`;
+      if (!atual) return null;
+      await tx`delete from interacao where oportunidade_id = ${id} and resultado = 'contato_manual'`;
+      await tx`update oportunidade set neo_pausado_em = null, neo_pausado_por = null
+                where empresa_id = ${atual.empresa_id as string} and neo_pausado_por = ${PAUSA_CONTATO}`;
+      const [n] = await tx`update oportunidade o set responsavel = ${req.cliente},
+                                  status = case when exists (select 1 from neo.envio x where x.oportunidade_id = o.id
+                                                              and x.status = 'enviado' and not x.teste) then 'abordada' else 'revisada' end
+                            where id = ${id} returning id, status`;
+      return n;
+    });
+    if (!o) return reply.code(409).send({ erro: 'não há contato seu para desfazer nesta etapa' });
+    return o;
+  });
+
   /** Mesmo status para várias oportunidades (ex.: aprovar 5 clínicas com WhatsApp de uma vez). */
   app.post('/oportunidades/status-em-lote', async (req) => {
     const p = z.object({
@@ -305,6 +369,7 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
                                     where o.id = any(${p.ids}::uuid[]) and not exists (select 1 from neo._whatsapp(o.empresa_id))`
       : [{ n: 0 }];
     const linhas = await sql`update oportunidade o set status = ${p.status}, responsavel = ${req.cliente}
+                              ${aprovar ? soltarPausa : sql``}
                               where id = any(${p.ids}::uuid[]) and status <> ${p.status}
                                 and status in ('nova', 'revisada', 'aprovada_para_contato', 'descartada')
                                 ${aprovar ? sql`and exists (select 1 from neo._whatsapp(o.empresa_id))` : sql``}
@@ -323,6 +388,8 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
                              set neo_pausado_em = ${pausado ? sql`now()` : null}, neo_pausado_por = ${pausado ? req.cliente : null}
                            where id = ${id} returning id, neo_pausado_em, neo_pausado_por`;
     if (!o) return reply.code(404).send({ erro: 'oportunidade não encontrada' });
+    // devolver à Julia: o contato deixa de contar como só da pessoa (a anotação continua na linha do tempo)
+    if (!pausado) await sql`update interacao set resultado = null where oportunidade_id = ${id} and resultado = 'contato_manual'`;
     // resultado 'controle_neo': registro de quem conduz, não conta como "já respondi" na caixa de respostas
     await sql`insert into interacao (oportunidade_id, canal, direcao, resumo, resultado, registrado_por)
               values (${id}, 'outro', 'saida', ${pausado ? 'Assumiu a conversa: a Julia parou de responder esta empresa.' : 'Devolveu a conversa à Julia.'}, 'controle_neo', ${req.cliente})`;
@@ -411,6 +478,7 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
     if (p.status === 'perdida' && !motivo) return reply.code(400).send({ erro: 'Informe o motivo da perda.' });
     const obs = p.status === 'perdida' ? (p.motivo_perda !== undefined ? (p.motivo_perda_obs || null) : undefined) : null;
     const [o] = await sql`update oportunidade set status = ${p.status}, responsavel = ${req.cliente}, motivo_perda = ${motivo}
+                            ${p.status === 'aprovada_para_contato' ? soltarPausa : sql``}
                             ${obs !== undefined ? sql`, motivo_perda_obs = ${obs}` : sql``}
                           where id = ${id} returning id, status, empresa_id, motivo_perda, motivo_perda_obs`;
     if (p.observacao) {

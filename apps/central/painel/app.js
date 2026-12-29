@@ -190,6 +190,39 @@ function pedirMotivoPerda(nome) {
   });
 }
 
+/** "Eu entrei em contato": pergunta o canal, registra e avisa. Devolve true se registrou. */
+function registrarContatoProprio(opId, nome) {
+  return new Promise((resolver) => {
+    const canal = h('select', { id: 'cp-canal' }, Object.entries({ whatsapp: 'WhatsApp', telefone: 'Ligação', email: 'E-mail', presencial: 'Pessoalmente', outro: 'Outro' })
+      .map(([v, t]) => h('option', { value: v }, t)));
+    const obs = h('textarea', { id: 'cp-obs', rows: '2', maxlength: '1000', placeholder: 'Opcional: com quem falou, o que combinou' });
+    const erro = h('div', { class: 'erro', role: 'alert' });
+    const confirmar = h('button', { class: 'botao pequeno azul', type: 'submit' }, 'Registrar contato');
+    const dlg = h('dialog', { class: 'dialogo', 'aria-labelledby': 'dlg-cp-titulo' },
+      h('form', { method: 'dialog', onsubmit: async (ev) => {
+        ev.preventDefault(); erro.textContent = ''; confirmar.disabled = true;
+        try {
+          await api('POST', `/v1/oportunidades/${opId}/contato-manual`, { canal: canal.value, observacao: obs.value.trim() || undefined });
+          aviso('Contato registrado em “Contatadas por mim”.');
+          fechar(true);
+        } catch (e) { erro.textContent = e.message; confirmar.disabled = false; }
+      } },
+        h('h2', { id: 'dlg-cp-titulo' }, 'Você ', h('em', {}, 'entrou em contato')),
+        h('p', { class: 'legenda' }, `${nome}. A empresa vai para “Contatadas por mim” e a Julia não fala com ela.`),
+        h('div', { class: 'campo' }, h('label', { for: 'cp-canal' }, 'Por onde'), canal),
+        h('div', { class: 'campo' }, h('label', { for: 'cp-obs' }, 'Anotação'), obs),
+        erro,
+        h('div', { class: 'acoes' },
+          h('button', { class: 'botao pequeno', type: 'button', onclick: () => fechar(false) }, 'Cancelar'), confirmar)));
+    let feito = false;
+    const fechar = (valor) => { if (feito) return; feito = true; dlg.close(); dlg.remove(); resolver(valor); };
+    dlg.addEventListener('cancel', (ev) => { ev.preventDefault(); fechar(false); });
+    document.body.append(dlg);
+    dlg.showModal();
+    canal.focus();
+  });
+}
+
 const nomeSegmento = (id) => (SEGMENTOS.find((s) => s.id === id) || {}).nome || id || '—';
 
 const CANAIS = { whatsapp: 'Com WhatsApp', fixo: 'Só telefone fixo', email: 'Só e-mail', sem_contato: 'Sem contato' };
@@ -637,6 +670,7 @@ async function telaEmpresas(params) {
   const filtros = {
     q: params.get('q') || '', classificacao: params.get('classificacao') || '', prioridade: params.get('prioridade') || '',
     status: params.get('status') || '', busca: params.get('busca') || '', canal: params.get('canal') || '',
+    contato: params.get('contato') || '',
     pagina: Number(params.get('pagina') || 1),
   };
   const query = new URLSearchParams(Object.entries(filtros).filter(([, v]) => v).map(([k, v]) => [k, String(v)]));
@@ -717,7 +751,8 @@ async function telaEmpresas(params) {
       busca,
       sel('classificacao', CLASSES, 'Toda presença'),
       sel('prioridade', { alta: 'Alta', media: 'Média', baixa: 'Baixa' }, 'Toda prioridade'),
-      sel('status', STATUS, 'Todo status')),
+      sel('status', STATUS, 'Todo status'),
+      sel('contato', { meu: 'Contatadas por mim', julia: 'Contatadas pela Julia' }, 'Todo contato')),
     filtros.canal !== 'fixo' ? '' : h('p', { class: 'ajuda', style: { margin: '-6px 0 14px' } },
       'Telefone fixo não tem WhatsApp: a Julia não aborda essas empresas e elas não entram no funil. Dá para ligar ou procurar um celular no perfil do Google e registrar na “Verificação manual” da ficha.'),
     barra,
@@ -731,7 +766,7 @@ async function telaEmpresas(params) {
             h('td', {}, chipCanal(e.canal, e.telefone)),
             h('td', {}, etiquetaClasse(e.classificacao)),
             h('td', {}, etiquetaPrioridade(e.prioridade) || h('span', { class: 'item-sub' }, '—')),
-            h('td', { class: 'item-sub' }, STATUS[e.status] || '—'),
+            h('td', { class: 'item-sub' }, STATUS[e.status] || '—', e.contato_manual && h('div', { class: 'assumida' }, 'Contato seu')),
             h('td', { class: 'num score' }, e.lead_score ?? '—')))))),
     h('div', { class: 'paginacao' },
       h('button', { class: 'botao pequeno', disabled: filtros.pagina <= 1, onclick: () => navegar({ ...filtros, pagina: filtros.pagina - 1 }) }, 'Anterior'),
@@ -744,7 +779,8 @@ async function telaEmpresas(params) {
 const ETAPAS = [
   ['revisar', 'A revisar', 'revisada'],
   ['aprovada_para_contato', 'Na fila da Julia', 'aprovada_para_contato'],
-  ['abordada', 'Abordadas', 'abordada'],
+  ['manual', 'Contatadas por mim', 'contato_manual'], // não é um status: registra o contato de quem usa o painel
+  ['abordada', 'Abordadas pela Julia', 'abordada'],
   ['respondeu', 'Responderam', 'respondeu'],
   ['reuniao', 'Reunião marcada', 'reuniao'],
   ['proposta', 'Proposta', 'proposta'],
@@ -781,7 +817,17 @@ async function telaFunil() {
     render();
   };
 
+  // "Contatadas por mim" só recebe quem ainda não respondeu; o que a pessoa contatou não vira abordagem da Julia
+  const recusa = (op, status) => (status === 'contato_manual' && !['revisar', 'aprovada_para_contato', 'abordada'].includes(op.etapa)
+    ? 'Esta empresa já passou do primeiro contato.'
+    : status === 'abordada' && op.etapa !== 'abordada' && !(op.ultimo_envio && op.ultimo_envio.status === 'enviado')
+      ? 'A Julia ainda não falou com esta empresa. Se foi você, use “Contatadas por mim”.'
+      : op.etapa === 'manual' && status === 'abordada' ? 'Este contato é seu. Para desfazer, abra a ficha da empresa.' : null);
+
   const mover = async (op, status) => {
+    const motivo = recusa(op, status);
+    if (motivo) { aviso(motivo); render(); return; }
+    if (status === 'contato_manual') { await registrarContatoProprio(op.id, op.nome_fantasia); render(); return; }
     let extra = {};
     if (status === 'perdida') {
       const m = await pedirMotivoPerda(op.nome_fantasia);
@@ -799,7 +845,7 @@ async function telaFunil() {
     const menu = h('select', { class: 'mover', 'aria-label': `Mover ${op.nome_fantasia}`, onclick: (ev) => ev.stopPropagation(),
       onchange: () => menu.value && mover(op, menu.value) },
       h('option', { value: '' }, 'Mover para…'),
-      ETAPAS.filter(([k]) => k !== op.etapa).map(([, rotulo, status]) => h('option', { value: status }, rotulo)),
+      ETAPAS.filter(([k, , status]) => k !== op.etapa && !recusa(op, status)).map(([, rotulo, status]) => h('option', { value: status }, rotulo)),
       h('option', { value: 'descartada' }, 'Descartar'));
     const envio = op.ultimo_envio;
     const linhaNeo = envio
@@ -824,7 +870,8 @@ async function telaFunil() {
       ['proposta', 'ganha', 'perdida'].includes(op.etapa) && (op.proposta_valor != null || op.previsao_fechamento) && h('div', { class: 'card-negocio' },
         [op.proposta_valor != null && moeda(op.proposta_valor), op.etapa === 'proposta' && op.previsao_fechamento && `fecha ${dataCurta(op.previsao_fechamento)}`].filter(Boolean).join(' · ')),
       op.etapa === 'perdida' && op.motivo_perda && h('div', { class: 'card-negocio' }, `Motivo: ${MOTIVOS_PERDA[op.motivo_perda].toLowerCase()}`),
-      op.neo_pausado_em ? h('div', { class: 'card-neo assumida' }, 'Conversa com você') : linhaNeo && h('div', { class: 'card-neo' }, linhaNeo),
+      op.contato_manual ? h('div', { class: 'card-neo assumida' }, 'Contato feito por você')
+        : op.neo_pausado_em ? h('div', { class: 'card-neo assumida' }, 'Conversa com você') : linhaNeo && h('div', { class: 'card-neo' }, linhaNeo),
       op.ultima_interacao && h('div', { class: 'card-neo' }, `Última interação ${relativo(op.ultima_interacao)}`),
       h('div', { class: 'card-pe' },
         h('span', { class: 'dias', title: `Nesta etapa desde ${quando(op.etapa_desde)}` },
@@ -863,7 +910,7 @@ async function telaFunil() {
           (chave === 'perdida' || chave === 'ganha') && h('button', { class: 'dobrar', type: 'button', title: dobradas.has(chave) ? 'Mostrar coluna' : 'Recolher coluna',
             'aria-label': dobradas.has(chave) ? `Mostrar ${rotulo}` : `Recolher ${rotulo}`, onclick: (ev) => { ev.stopPropagation(); alternarDobra(chave); } }, dobradas.has(chave) ? '›' : '‹'))),
       dobradas.has(chave) ? null : etapa.itens.length === 0 ? h('div', { class: 'coluna-vazia' }, 'Nada aqui') : etapa.itens.map(cartaoOp),
-      !dobradas.has(chave) && etapa.total > etapa.itens.length && h('a', { class: 'coluna-mais', href: `#/empresas?status=${status === 'revisada' ? 'nova' : status}${['revisar', 'aprovada_para_contato'].includes(chave) ? '&canal=whatsapp' : ''}` }, `+ ${etapa.total - etapa.itens.length} na lista`));
+      !dobradas.has(chave) && etapa.total > etapa.itens.length && h('a', { class: 'coluna-mais', href: `#/empresas?status=${status === 'revisada' ? 'nova' : chave === 'manual' ? 'abordada' : status}${chave === 'manual' ? '&contato=meu' : chave === 'abordada' ? '&contato=julia' : ''}${['revisar', 'aprovada_para_contato'].includes(chave) ? '&canal=whatsapp' : ''}` }, `+ ${etapa.total - etapa.itens.length} na lista`));
     return col;
   };
 
@@ -884,7 +931,7 @@ async function telaFunil() {
     h('div', { class: 'cabecalho' }, h('div', {},
       h('span', { class: 'indice mono' }, '(02) — CRM'),
       h('h1', {}, 'Fu', h('em', {}, 'nil')),
-      h('p', { class: 'legenda' }, 'Arraste os cartões entre as etapas ou use “Mover para…”. Só entram empresas com WhatsApp; as outras ficam em Empresas. A Julia aborda quem está em “Na fila da Julia”. Quando “A revisar” zera, uma busca nova começa sozinha.'))),
+      h('p', { class: 'legenda' }, 'Arraste os cartões entre as etapas ou use “Mover para…”. Só entram empresas com WhatsApp; as outras ficam em Empresas. A Julia aborda quem está em “Na fila da Julia”; quem você mesmo chamou fica em “Contatadas por mim”. Quando “A revisar” zera, uma busca nova começa sozinha.'))),
     h('div', { class: 'linha-filtros' },
       buscaFunil),
     kanban);
@@ -1466,7 +1513,7 @@ const PRODUTOS = {
 };
 const UNIDADE_SERVICO = { projeto: '', mes: '/mês', ano: '/ano', hora: '/hora', pagina: '/página', fluxo: '/fluxo' };
 const QTD_SERVICO = { hora: 'horas', pagina: 'páginas', fluxo: 'fluxos' };
-const ETAPAS_NOME = { ...Object.fromEntries(ETAPAS.map(([, nome, status]) => [status, nome])), nova: 'Nova', revisada: 'A revisar' };
+const ETAPAS_NOME = { ...Object.fromEntries(ETAPAS.map(([, nome, status]) => [status, nome])), nova: 'Nova', revisada: 'A revisar', abordada: 'Abordada' };
 const CHAVE_ORCAMENTO = 'ionext.orcamento';
 
 function lerOrcamento() {
@@ -2168,7 +2215,7 @@ function linhaDoTempo(f, op) {
     const doNeo = i.registrado_por === 'neo' && i.direcao === 'saida';
     const respostaNeo = doNeo && i.resumo.startsWith('Neo: ');
     eventos.push({ quando: i.registrado_em, tipo: respostaNeo ? 'neo' : i.direcao,
-      titulo: i.direcao === 'entrada' ? 'Mensagem da empresa' : respostaNeo ? 'Julia respondeu' : doNeo ? 'Julia' : `Anotação · ${i.registrado_por}`,
+      titulo: i.direcao === 'entrada' ? 'Mensagem da empresa' : respostaNeo ? 'Julia respondeu' : doNeo ? 'Julia' : i.resultado === 'contato_manual' ? 'Seu contato' : `Anotação · ${i.registrado_por}`,
       texto: respostaNeo ? i.resumo.slice(5) : i.resumo });
   });
   (op ? op.etapas || [] : []).forEach((x) => eventos.push({
@@ -2487,12 +2534,14 @@ function cartaoAcoes(op, empresa, ficha) {
   }
   return h('div', { class: 'cartao' },
     h('h2', {}, 'Ações'),
-    h('p', { class: 'legenda', style: { marginTop: '-6px', marginBottom: '14px' } }, `Status: ${STATUS[op.status] || op.status}`,
+    h('p', { class: 'legenda', style: { marginTop: '-6px', marginBottom: '14px' } }, `Status: ${op.status === 'abordada' && op.contato_manual ? 'Contatada por você' : STATUS[op.status] || op.status}`,
       op.servicos_sugeridos && op.servicos_sugeridos.length ? ` · Sugestão: ${op.servicos_sugeridos.join(', ')}` : ''),
     h('div', { class: 'acoes' },
       // antes do contato: revisar e aprovar para o Neo
       // o Neo aborda todos os tipos (A, B, C e D), cada um com a sua oferta
       ['nova', 'revisada'].includes(op.status) && h('button', { class: 'botao azul', onclick: () => mudar('aprovada_para_contato', 'Aprovada para a Julia.') }, 'Aprovar para a Julia'),
+      ['nova', 'revisada', 'aprovada_para_contato', 'abordada'].includes(op.status) && !op.contato_manual
+        && h('button', { class: 'botao', onclick: async () => { if (await registrarContatoProprio(op.id, empresa.nome_fantasia)) render(); } }, 'Eu entrei em contato'),
       op.status === 'nova' && h('button', { class: 'botao', onclick: () => mudar('revisada', 'Marcada como revisada.') }, 'Marcar revisada'),
       op.status === 'aprovada_para_contato' && h('button', { class: 'botao', onclick: () => mudar('revisada', 'Tirada da fila da Julia.') }, 'Tirar da fila da Julia'),
       // depois do contato: etapas do funil
@@ -2502,8 +2551,13 @@ function cartaoAcoes(op, empresa, ficha) {
       ['abordada', 'respondeu', 'reuniao', 'proposta'].includes(op.status) && h('button', { class: 'botao', onclick: () => mudar('perdida', 'Marcada como perdida.') }, 'Perdida'),
       ['nova', 'revisada', 'aprovada_para_contato'].includes(op.status) && h('button', { class: 'botao', onclick: () => mudar('descartada', 'Descartada.') }, 'Descartar'),
       ['descartada', 'perdida', 'obsoleta'].includes(op.status) && h('button', { class: 'botao', onclick: () => mudar('nova', 'Reaberta.') }, 'Reabrir'),
+      op.status === 'abordada' && op.contato_manual && h('button', { class: 'botao', title: 'Marcou por engano: a Julia pode voltar a falar com esta empresa', onclick: async () => {
+        try { await api('DELETE', `/v1/oportunidades/${op.id}/contato-manual`); aviso('Contato desfeito.'); render(); } catch (e) { aviso(e.message); }
+      } }, 'Desfazer meu contato'),
       h('button', { class: 'botao perigo', onclick: confirmarOptOut }, ICONE_BLOQUEIO(15), 'Não contatar')),
-    h('p', { class: 'ajuda', style: { marginTop: '12px' } }, 'Nada é enviado automaticamente: a Julia só lê empresas aprovadas aqui.'));
+    h('p', { class: 'ajuda', style: { marginTop: '12px' } }, op.contato_manual
+      ? 'Contato feito por você: a Julia não fala com esta empresa.'
+      : 'Nada é enviado automaticamente: a Julia só lê empresas aprovadas aqui.'));
 }
 
 /** Tarefas com data ("ligar terça", "enviar proposta"). As vencidas aparecem no "Para hoje". */
