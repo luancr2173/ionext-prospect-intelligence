@@ -2,7 +2,7 @@ import { SEGMENTOS } from '@ionext/dominio';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Sql } from '../db.ts';
-import { canalLateral } from './empresas.ts';
+import { canalLateral, noFunil } from './empresas.ts';
 
 /** Motivos de perda (lista curta, para dar para comparar) e como aparecem para as pessoas. */
 export const MOTIVOS_PERDA = ['preco', 'sem_interesse', 'ja_tem_fornecedor', 'parou_de_responder', 'momento', 'outro'] as const;
@@ -53,17 +53,18 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
 
   app.get('/painel/resumo', async () => {
     const [totais] = await sql`
+      with ops as materialized (select o.status, o.prioridade from oportunidade o where ${noFunil(sql)})
       select (select count(*)::int from empresa) as empresas,
-             (select count(*)::int from oportunidade where status not in ('descartada','perdida')) as oportunidades,
-             (select count(*)::int from oportunidade where prioridade = 'alta' and status not in ('descartada','perdida')) as alta_prioridade,
-             (select count(*)::int from oportunidade where status in ('nova','revisada')) as aguardando_revisao,
-             (select count(*)::int from oportunidade where status = 'aprovada_para_contato') as aprovadas,
+             (select count(*)::int from ops where status not in ('descartada','perdida')) as oportunidades,
+             (select count(*)::int from ops where prioridade = 'alta' and status not in ('descartada','perdida')) as alta_prioridade,
+             (select count(*)::int from ops where status in ('nova','revisada')) as aguardando_revisao,
+             (select count(*)::int from ops where status = 'aprovada_para_contato') as aprovadas,
              (select count(*)::int from revisao_merge where status = 'pendente') as merges_pendentes`;
     const classificacoes = await sql`
       select classificacao, count(*)::int as total from presenca_digital group by 1 order by 2 desc`;
     const prioridades = await sql`
-      select prioridade, count(*)::int as total from oportunidade
-       where status not in ('descartada','perdida') group by 1`;
+      select prioridade, count(*)::int as total from oportunidade o
+       where status not in ('descartada','perdida') and ${noFunil(sql)} group by 1`;
     const motores = await sql`select nome, dados, atualizado_em,
                                      extract(epoch from now() - atualizado_em)::int as segundos_atras
                                 from motor_status order by nome`;
@@ -163,7 +164,8 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
           from oportunidade o
           join empresa e on e.id = o.empresa_id
           ${canalLateral(sql)}
-         where o.status in ('aprovada_para_contato', 'abordada', 'respondeu', 'reuniao', 'proposta'))
+         where o.status in ('aprovada_para_contato', 'abordada', 'respondeu', 'reuniao', 'proposta')
+           and (o.status <> 'aprovada_para_contato' or ch.canal = 'whatsapp'))
       select *, greatest(dias_na_etapa - coalesce(prazo, 0), 0) as dias_atraso
         from base where motivo is not null
        order by case motivo when 'reuniao' then 0 when 'fechamento' then 1 else 2 end,
@@ -245,6 +247,7 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
   /**
    * Funil comercial (visão de CRM): oportunidades por etapa, com canal de contato,
    * último envio do Neo e última interação. "nova" e "revisada" formam a etapa "A revisar".
+   * Quem não tem WhatsApp não entra no funil (ver noFunil); a empresa continua na tela Empresas.
    */
   app.get('/pipeline', async (req) => {
     const q = z.object({
@@ -271,6 +274,7 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
           join empresa e on e.id = o.empresa_id
           ${canalLateral(sql)}
          where o.status in ('nova', 'revisada', 'aprovada_para_contato', 'abordada', 'respondeu', 'reuniao', 'proposta', 'ganha', 'perdida')
+           and (o.status not in ('nova', 'revisada', 'aprovada_para_contato') or ch.canal = 'whatsapp')
            ${q.canal ? sql`and ch.canal = ${q.canal}` : sql``}
       )
       select * from (
@@ -294,11 +298,18 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
       ids: z.array(z.string().uuid()).min(1).max(200),
       status: z.enum(['revisada', 'aprovada_para_contato', 'descartada']),
     }).parse(req.body);
-    const linhas = await sql`update oportunidade set status = ${p.status}, responsavel = ${req.cliente}
+    // sem WhatsApp não entra na fila da Julia: essas ficam como estão e voltam contadas em sem_whatsapp
+    const aprovar = p.status === 'aprovada_para_contato';
+    const [fora] = aprovar
+      ? await sql<{ n: number }[]>`select count(*)::int as n from oportunidade o
+                                    where o.id = any(${p.ids}::uuid[]) and not exists (select 1 from neo._whatsapp(o.empresa_id))`
+      : [{ n: 0 }];
+    const linhas = await sql`update oportunidade o set status = ${p.status}, responsavel = ${req.cliente}
                               where id = any(${p.ids}::uuid[]) and status <> ${p.status}
                                 and status in ('nova', 'revisada', 'aprovada_para_contato', 'descartada')
+                                ${aprovar ? sql`and exists (select 1 from neo._whatsapp(o.empresa_id))` : sql``}
                               returning id`;
-    return { atualizadas: linhas.length };
+    return { atualizadas: linhas.length, sem_whatsapp: fora!.n };
   });
 
   /**
@@ -389,8 +400,13 @@ export function rotasPainel(app: FastifyInstance, sql: Sql) {
       motivo_perda: z.enum(MOTIVOS_PERDA).optional(),
       motivo_perda_obs: z.string().trim().max(500).optional(),
     }).parse(req.body);
-    const [atual] = await sql`select status, motivo_perda, tipo from oportunidade where id = ${id}`;
+    const [atual] = await sql`select status, motivo_perda, tipo,
+                                     exists (select 1 from neo._whatsapp(empresa_id)) as tem_whatsapp
+                                from oportunidade where id = ${id}`;
     if (!atual) return reply.code(404).send({ erro: 'oportunidade não encontrada' });
+    if (p.status === 'aprovada_para_contato' && !atual.tem_whatsapp) {
+      return reply.code(409).send({ erro: 'Esta empresa não tem WhatsApp, então não entra na fila da Julia. Se achar um celular, registre em “Verificação manual”.' });
+    }
     const motivo = p.status === 'perdida' ? (p.motivo_perda ?? atual.motivo_perda ?? null) : null;
     if (p.status === 'perdida' && !motivo) return reply.code(400).send({ erro: 'Informe o motivo da perda.' });
     const obs = p.status === 'perdida' ? (p.motivo_perda !== undefined ? (p.motivo_perda_obs || null) : undefined) : null;
