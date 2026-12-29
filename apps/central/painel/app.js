@@ -206,7 +206,13 @@ const ICONE_WA = () => {
   svg.append(p);
   return svg;
 };
+/** Conversa no WhatsApp a partir do número em E.164 (+55…); null se o número não estiver completo. */
+const urlWhatsApp = (t) => /^\+\d{10,15}$/.test(t || '') ? `https://wa.me/${t.slice(1)}` : null;
 const chipCanal = (canal, telefone) => {
+  const conversa = canal === 'whatsapp' && urlWhatsApp(telefone);
+  // o selo também fica dentro de cartões e linhas clicáveis: o clique nele não pode abrir a ficha junto
+  if (conversa) return h('a', { class: 'canal canal-wa', href: conversa, target: '_blank', rel: 'noopener noreferrer', draggable: 'false',
+    title: 'Abrir conversa no WhatsApp', onclick: (ev) => ev.stopPropagation(), onkeydown: (ev) => ev.stopPropagation() }, ICONE_WA(), telFmt(telefone));
   if (canal === 'whatsapp') return h('span', { class: 'canal canal-wa', title: 'Celular comercial: a Julia pode abordar' }, ICONE_WA(), telFmt(telefone) || 'WhatsApp');
   if (canal === 'fixo') return h('span', { class: 'canal canal-fixo', title: 'Só telefone fixo: a Julia não aborda' }, 'Fixo ', telFmt(telefone));
   if (canal === 'email') return h('span', { class: 'canal canal-fixo' }, 'Só e-mail');
@@ -2079,7 +2085,7 @@ async function telaEmpresa(id) {
   if (geracao !== geracaoTela) return;
   $app.replaceChildren(
     h('button', { class: 'voltar botao-texto', type: 'button', onclick: () => history.back() }, '← Voltar'),
-    (f.nao_contatar || []).length > 0 && h('div', { class: 'faixa-nc', role: 'note' },
+    (f.nao_contatar || []).length === 0 ? '' : h('div', { class: 'faixa-nc', role: 'note' },
       ICONE_BLOQUEIO(26),
       h('div', {},
         h('strong', {}, 'Não contatar'),

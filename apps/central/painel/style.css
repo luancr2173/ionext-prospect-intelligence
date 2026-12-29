@@ -269,6 +269,7 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .canal { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 12px;
   font-weight: 500; white-space: nowrap; border: 1px solid var(--linha-forte); color: var(--suave); font-variant-numeric: tabular-nums; }
 .canal-wa { color: var(--verde); border-color: var(--verde-borda); background: var(--verde-fundo); }
+a.canal-wa:hover { border-color: var(--verde); }
 .canal-nada { color: var(--apagado); border-style: dashed; }
 
 .abas-canal { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
