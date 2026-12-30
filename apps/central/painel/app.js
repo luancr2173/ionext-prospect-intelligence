@@ -1554,7 +1554,7 @@ function textoOrcamento(o, c) {
     c.unico ? `Total da implantação: ${moeda(c.totalUnico)}` : null,
     c.mensal ? `Mensalidade: ${moeda(c.totalMensal)}/mês${c.descMensal ? ` (com desconto de ${moeda(c.descMensal)})` : ''}` : null,
     c.anual ? `Anual: ${moeda(c.anual)}/ano` : null,
-    c.plano ? `Plano ${c.plano.nome.toLowerCase()}: primeiro mês grátis. Depois, ${c.plano.fidelidade_meses ? `fidelidade de ${c.plano.fidelidade_meses} meses` : 'sem fidelidade'}.` : null,
+    c.plano ? `Plano ${c.plano.nome.toLowerCase()}: ${c.plano.fidelidade_meses ? `primeiro mês grátis. Depois, fidelidade de ${c.plano.fidelidade_meses} meses` : 'sem fidelidade'}.` : null,
   ].filter((x) => x != null).join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
@@ -2062,7 +2062,7 @@ async function telaPrecificacao() {
     return h('div', { class: 'desconto' }, h('span', { class: 'rotulo-campo' }, 'Plano do agente'),
       h('div', { class: 'alternar', role: 'group', 'aria-label': 'Plano do agente' }, planos.map((x) => h('button', {
         type: 'button', class: `alternar-op${x === p ? ' ativa' : ''}`, 'aria-pressed': String(x === p), onclick: () => { if (x !== p) escolherPlano(x); } }, x.nome))),
-      h('small', { class: 'ajuda' }, `Primeiro mês grátis. Depois, ${p.fidelidade_meses ? `fidelidade de ${p.fidelidade_meses} meses` : 'sem fidelidade'}.`));
+      h('small', { class: 'ajuda' }, p.fidelidade_meses ? `Primeiro mês grátis. Depois, fidelidade de ${p.fidelidade_meses} meses.` : 'Sem fidelidade e sem mês grátis.'));
   };
 
   function desenharOrcamento() {

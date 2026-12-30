@@ -1066,10 +1066,14 @@ describe.skipIf(!URL)('Central de Oportunidades (integração)', () => {
     const semestral = texto(c!.dados);
     expect(semestral).toMatch(/plano semestral.*sem custo, multa.*prazo mínimo de 6 \(seis\) meses, contado do vencimento da primeira mensalidade/);
     expect(semestral).toContain('no primeiro vencimento após o fim do mês gratuito');
+    expect(semestral).toContain('não entra na contagem desse prazo');
     const orc = (c!.dados as { orcamento: object }).orcamento;
     const mensal = texto({ ...(c!.dados as object), orcamento: { ...orc, plano: 'mensal', fidelidade_meses: 0 } });
     expect(mensal).toContain('sem prazo mínimo');
     expect(mensal).not.toContain('multa de 20%');
+    expect(mensal).toContain('sem período gratuito');
+    expect(mensal).toContain('no primeiro vencimento após a ativação do agente');
+    expect(mensal).not.toContain('mês gratuito');
     // contrato antigo (sem plano) continua com o texto de antes
     const antigo = texto({ ...(c!.dados as object), orcamento: { ...orc, plano: undefined } });
     expect(antigo).not.toContain('gratuito');
