@@ -156,7 +156,8 @@ const RESULTADO = {
   nada_encontrado: 'nada encontrado', site_encontrado: 'site encontrado', executado: 'verificado',
 };
 const CRITERIO = { presenca_digital: 'Presença digital', empresa_ativa: 'Empresa ativa', contato: 'Contato', tracao: 'Tração', segmento: 'Segmento' };
-const TIPO_OP = { A: 'Primeiro site', B: 'Reformulação', C: 'Melhorias', D: 'Automação' };
+/** O que está sendo oferecido: agente de IA, salvo quem já conversava sobre site antes do foco em agentes. */
+const focoOferta = (produto) => (produto === 'site' ? 'Site' : 'Agente de IA');
 let SEGMENTOS = [];
 const MOTIVOS_PERDA = { preco: 'Preço', sem_interesse: 'Sem interesse', ja_tem_fornecedor: 'Já tem site ou fornecedor', parou_de_responder: 'Parou de responder', momento: 'Não é o momento', outro: 'Outro motivo' };
 
@@ -863,7 +864,7 @@ async function telaFunil() {
       onkeydown: (ev) => { if (ev.key === 'Enter') location.hash = `#/empresa/${op.empresa_id}`; },
     },
       h('div', { class: 'card-topo' }, h('span', { class: 'card-nome' }, op.nome_fantasia), h('span', { class: 'score' }, op.lead_score ?? '—')),
-      h('div', { class: 'item-sub' }, [op.bairro, TIPO_OP[op.tipo]].filter(Boolean).join(' · ')),
+      h('div', { class: 'item-sub' }, [op.bairro, focoOferta(op.oferta)].filter(Boolean).join(' · ')),
       h('div', { class: 'card-linha' }, chipCanal(op.canal, op.telefone), etiquetaPrioridade(op.prioridade),
         op.oferta && h('span', { class: 'card-oferta', title: 'O que a Julia oferece primeiro' }, `Oferta: ${OFERTA_CURTA[op.oferta] || op.oferta}`)),
       op.etapa === 'reuniao' && op.reuniao_em && h('div', { class: 'card-negocio' }, `Reunião ${diaReuniao(op.reuniao_em)}`),
@@ -2148,7 +2149,7 @@ async function telaEmpresa(id) {
         etiquetaClasse(p && p.classificacao),
         op && etiquetaPrioridade(op.prioridade),
         op && h('span', { class: 'etiqueta' }, `Score ${op.lead_score}`),
-        op && h('span', { class: 'etiqueta' }, `Oportunidade ${op.tipo}: ${TIPO_OP[op.tipo]}`),
+        op && h('span', { class: 'etiqueta' }, `Oportunidade: ${focoOferta(op.oferta && op.oferta.produto)}`),
         p && h('span', { class: 'etiqueta' }, `Confiabilidade ${p.confiabilidade}`)))),
 
     h('div', { class: 'grade grade-2' },
@@ -2535,7 +2536,7 @@ function cartaoAcoes(op, empresa, ficha) {
   return h('div', { class: 'cartao' },
     h('h2', {}, 'Ações'),
     h('p', { class: 'legenda', style: { marginTop: '-6px', marginBottom: '14px' } }, `Status: ${op.status === 'abordada' && op.contato_manual ? 'Contatada por você' : STATUS[op.status] || op.status}`,
-      op.servicos_sugeridos && op.servicos_sugeridos.length ? ` · Sugestão: ${op.servicos_sugeridos.join(', ')}` : ''),
+      op.oferta ? ` · Sugestão: ${op.oferta.nome}` : ''),
     h('div', { class: 'acoes' },
       // antes do contato: revisar e aprovar para o Neo
       // o Neo aborda todos os tipos (A, B, C e D), cada um com a sua oferta
